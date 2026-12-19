@@ -14,7 +14,7 @@ QQ 开放平台 ⇄ ElainaBot_v2 ⇄ 本插件（OneBot v11 正向 WebSocket 端
 
 ### 1. ElainaBot 侧
 
-1. 把仓库放到 `plugins/PB_ElainaBot`（推荐 `git clone`；用压缩包部署的，可以在面板「更新」页「初始化为 git 仓库」）。
+1. 把仓库放到 `plugins/PB_ElainaBot`（推荐 `git clone`；用压缩包部署的，可以在面板「更新」页「初始化为 git 仓库」）。插件依赖 Pillow，框架加载插件前会按根目录的 `requirements.txt` 自动安装。
 2. 在「插件管理 → 机器人绑定」里把本插件**只绑定到 PB 专用的官方机器人**。本插件没有绑定机器人时不处理任何消息。
 3. **其他插件必须各自绑定到自己的机器人。** 框架的绑定只在插件一侧生效：没有绑定机器人的插件会收到所有机器人的消息，包括 PB 机器人的消息；它们的回复不经过本插件的审核。
 4. PB 机器人的配置里要有 `robot_qq`（Overflow 把它当作 bot 账号，没有时拒绝连接）与 `owner_ids`（`/绑定群` 仅主人可用）。
@@ -61,7 +61,7 @@ QQ 开放平台 ⇄ ElainaBot_v2 ⇄ 本插件（OneBot v11 正向 WebSocket 端
 
 ## 开发
 
-- 测试：在能 import 框架 `core` 包的 Python 3.11+ 环境里运行（框架依赖加 `tests/requirements-test.txt`）：
+- 测试：在能 import 框架 `core` 包的 Python 3.11+ 环境里运行（装好框架依赖、插件根目录的 `requirements.txt` 与 `tests/requirements-test.txt`）：
 
   ```bash
   FRAMEWORK_ROOT=<ElainaBot_v2 根目录> python -m pytest tests
