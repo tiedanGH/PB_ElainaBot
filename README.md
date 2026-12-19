@@ -1,4 +1,10 @@
+<div align="center">
+
+<img src="docs/images/logo.png" width="120" alt="PB_ElainaBot">
+
 # PB_ElainaBot
+
+</div>
 
 ElainaBot_v2 插件：把 PB 框架（[mirai-compiler-framework](https://github.com/tiedanGH/mirai-compiler-framework)，运行在 Mirai Console 上）经 [Overflow](https://github.com/MrXiaoM/Overflow)（OneBot v11）桥接到 QQ 官方机器人。
 
