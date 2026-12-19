@@ -42,7 +42,7 @@ def data(query: dict | None = None) -> dict:
         warnings.append('有机器人没有配置 robot_qq：Overflow 把它当作 bot 账号，未配置的机器人拒绝连接')
     st = audit.status()
     if not st['prompt_ok']:
-        warnings.append('缺少审核口径 data/audit_prompt.md：PB 的输出将全部拦截')
+        warnings.append('缺少审核口径（mod/audit_prompt.md 与 data/audit_prompt.md 都缺失或为空）：PB 的输出将全部拦截')
     if not st['llm_available']:
         warnings.append('中央 LLM 不可用：PB 的输出将全部拦截并回复「审核暂不可用」')
     pools = [dict(p, label=_pool_label(p['key'])) for p in pool.snapshot()]

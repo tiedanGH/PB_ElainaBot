@@ -4,7 +4,7 @@
 所以只能在这里集中定义;拼接用户内容的提示一律不允许出现在这里。
 
 违规分类在代码里只用中性的英文 ID 与对用户显示的 4 字名称;各分类的内部定义、细分与审核口径写在
-data/audit_prompt.md(不入库),bot 不会输出内部分类名与细分。
+mod/audit_prompt.md(可用 data/audit_prompt.md 本地覆盖),bot 不会输出内部分类名与细分。
 """
 
 from __future__ import annotations

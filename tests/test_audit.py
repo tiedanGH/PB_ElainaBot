@@ -97,11 +97,35 @@ async def test_review_timeout(env, audit):
     assert (await audit.review(['slow'])).reason == '审核超时'
 
 
-async def test_review_without_prompt_blocks_everything(env, audit):
+async def test_review_without_prompt_blocks_everything(env, audit, monkeypatch, tmp_path):
     os.remove(os.path.join(env.m('paths').DATA_DIR, 'audit_prompt.md'))
+    monkeypatch.setattr(audit, 'TRACKED_PROMPT', str(tmp_path / 'missing.md'))
     env.llm.responder = pass_reply
     v = await audit.review(['hello'])
     assert v.status == 'unavailable' and env.llm.calls == []
+
+
+async def test_tracked_prompt_is_used_without_local_override(env, audit):
+    os.remove(os.path.join(env.m('paths').DATA_DIR, 'audit_prompt.md'))
+    path, text = audit.prompt_source()
+    assert path == audit.TRACKED_PROMPT and text
+    env.llm.responder = pass_reply
+    assert (await audit.review(['hello'])).status == 'pass'
+    assert text.splitlines()[0] in env.llm.calls[0]['system']
+    assert audit.status()['prompt_override'] is False
+
+
+def test_local_override_wins_over_tracked_prompt(env, audit):
+    path, text = audit.prompt_source()
+    assert path == os.path.join(env.m('paths').DATA_DIR, 'audit_prompt.md') and '测试用审核口径' in text
+    assert audit.status()['prompt_override'] is True
+
+
+def test_tracked_prompt_defines_every_category(env, audit):
+    with open(audit.TRACKED_PROMPT, encoding='utf-8') as f:
+        text = f.read()
+    for cid in env.m('prompts').CATEGORIES:
+        assert f'- {cid}：' in text, f'审核口径缺少分类 {cid}'
 
 
 async def test_review_scan_blocks_without_model(env, audit):

@@ -11,7 +11,8 @@ PB 的输出完全由用户代码决定,可以专门构造内容诱导审核模�
   4. nonce 回显校验:判为通过却没有回显正确 nonce 时按拦截处理
   5. 确定性预扫描:命中典型注入写法直接拦截,不调用模型
 
-审核口径(各分类的定义、细分与判定标准)只放在 data/audit_prompt.md(不入库);文件缺失或为空时全部拦截。
+审核口径(各分类的定义、细分与判定标准)随仓库提供在 mod/audit_prompt.md;data/audit_prompt.md 存在且非空时优先使用
+(本地覆盖,不入库)。两份都缺失或为空时全部拦截。
 任何异常、超时、无法解析、缺字段一律按「审核暂不可用」拦截,不设旁路开关。
 """
 
@@ -114,13 +115,25 @@ _OUTPUT_FORMAT = '''【输出格式】
 verdict 为 pass 时 category 留空字符串；为 reject 时 category 必须是以下 ID 之一：{categories}。归不进其他分类的用 other。'''
 
 
+TRACKED_PROMPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'audit_prompt.md')
+
+
+def prompt_source() -> tuple[str, str]:
+    """(路径, 内容):本地覆盖 data/audit_prompt.md 优先,其次随仓库提供的 mod/audit_prompt.md;都没有返回空串。"""
+    for path in (paths.data_file(paths.AUDIT_PROMPT_FILE), TRACKED_PROMPT):
+        try:
+            with open(path, encoding='utf-8') as f:
+                text = f.read().strip()
+        except OSError:
+            continue
+        if text:
+            return path, text
+    return '', ''
+
+
 def load_prompt() -> str:
-    """审核口径(data/audit_prompt.md);缺失或为空返回空串,调用方据此全部拦截。"""
-    try:
-        with open(paths.data_file(paths.AUDIT_PROMPT_FILE), encoding='utf-8') as f:
-            return f.read().strip()
-    except OSError:
-        return ''
+    """当前生效的审核口径;缺失或为空返回空串,调用方据此全部拦截。"""
+    return prompt_source()[1]
 
 
 def build_system_prompt(criteria: str, nonce: str) -> str:
@@ -249,7 +262,8 @@ async def review(parts: list[str], images=()) -> Verdict:
     criteria = load_prompt()
     if not criteria:
         store.count_audit('unavailable')
-        return Verdict('unavailable', reason='缺少审核口径文件 data/audit_prompt.md', source='error')
+        return Verdict('unavailable', reason='缺少审核口径（mod/audit_prompt.md 与 data/audit_prompt.md 都缺失或为空）',
+                       source='error')
     hits = scan_injection('\n'.join(parts))
     if hits:
         store.count_audit('blocked')
@@ -287,7 +301,7 @@ async def review(parts: list[str], images=()) -> Verdict:
 
 def status() -> dict:
     """面板用:审核口径文件与中央 LLM 的状态。"""
-    prompt_path = paths.data_file(paths.AUDIT_PROMPT_FILE)
+    source, text = prompt_source()
     svc = framework.module('ai_llm')
     available = False
     if svc is not None:
@@ -296,7 +310,7 @@ def status() -> dict:
             available = bool(fn()) if callable(fn) else True
         except Exception:
             available = False
-    return {'prompt_file': prompt_path, 'prompt_ok': bool(load_prompt()), 'prompt_exists': os.path.isfile(prompt_path),
+    return {'prompt_file': source, 'prompt_ok': bool(text), 'prompt_override': source != TRACKED_PROMPT and bool(text),
             'llm_loaded': svc is not None, 'llm_available': available, 'cache_size': len(_cache())}
 
 

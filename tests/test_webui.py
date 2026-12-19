@@ -85,10 +85,12 @@ async def test_records_routes(env, webui):
     aid = env.m('store').archive_add({'appid': APPID, 'category': 'ads', 'text': '广告'})
     data = await _get(web_pages, ui, '/archive', {'keyword': '广告'})
     assert data['total'] == 1 and data['categories']['ads']['display'] == '广告引流'
-    assert data['categories']['ads']['internal'] == '', '内部分类名只来自 data/audit_prompt.md'
+    assert data['categories']['ads']['internal'] == '', '内部分类名来自当前生效的审核口径(这里是测试用的本地覆盖)'
     with open(os.path.join(env.m('paths').DATA_DIR, 'audit_prompt.md'), 'a', encoding='utf-8') as f:
         f.write('\n- ads：推广内容。说明\n')
     assert (await _get(web_pages, ui, '/archive'))['categories']['ads']['internal'] == '推广内容'
+    os.remove(os.path.join(env.m('paths').DATA_DIR, 'audit_prompt.md'))
+    assert (await _get(web_pages, ui, '/archive'))['categories']['ads']['internal'] == '广告引流', '没有本地覆盖时读仓库里的审核口径'
     assert (await _get(web_pages, ui, '/archive/detail', {'id': str(aid)}))['text'] == '广告'
     env.m('store').count_audit('passed', 3)
     stats = await _get(web_pages, ui, '/stats')

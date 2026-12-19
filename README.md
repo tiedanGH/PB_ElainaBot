@@ -25,7 +25,7 @@ QQ 开放平台 ⇄ ElainaBot_v2 ⇄ 本插件（OneBot v11 正向 WebSocket 端
 3. **其他插件必须各自绑定到自己的机器人。** 框架的绑定只在插件一侧生效：没有绑定机器人的插件会收到所有机器人的消息，包括 PB 机器人的消息；它们的回复不经过本插件的审核。
 4. PB 机器人的配置里要有 `robot_qq`（Overflow 把它当作 bot 账号，没有时拒绝连接）与 `owner_ids`（`/绑定群` 仅主人可用）。
 5. 建议关闭 PB 机器人的 `message.send_error_response`：主动消息发送失败时，框架会自动向同一目标发送 `api_error` 模板。
-6. 把审核口径写在 `plugins/PB_ElainaBot/data/audit_prompt.md`（不入库，内容为各违规分类的定义与判定标准，分类 ID 见 `mod/prompts.py`）。**文件缺失或为空时，PB 的输出全部拦截。**
+6. 审核口径随仓库提供，在 `mod/audit_prompt.md`（各违规分类的定义与判定标准，分类 ID 与 `mod/prompts.py` 一致）。要按本地情况调整，可以在 `plugins/PB_ElainaBot/data/audit_prompt.md` 放一份覆盖（不入库，存在且非空时优先使用）。**两份都缺失或为空时，PB 的输出全部拦截。**
 7. 在面板「PB 框架桥接 → 配置」里选择审核服务商与模型（**模型必须支持读图**），把要开放的群加入白名单。
 
 ### 2. Overflow 与 Mirai Console 侧
