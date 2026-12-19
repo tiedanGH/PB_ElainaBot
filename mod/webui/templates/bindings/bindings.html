@@ -1,0 +1,27 @@
+      <div class="card">
+        <h3>用户绑定 <span class="sub">绑定即权限：PB 按 QQ 号认管理员、存数据。核实身份后再绑定；同一机器人下 QQ 号与 openid 一一对应</span></h3>
+        <div class="inline-form" style="margin-bottom:12px">
+          <select id="bd-appid"></select>
+          <input type="text" id="bd-openid" placeholder="用户 openid" spellcheck="false">
+          <input type="text" id="bd-qq" placeholder="QQ 号" spellcheck="false">
+          <label class="hint"><input type="checkbox" id="bd-force"> 强制改绑</label>
+          <button class="btn primary" id="bd-bind">绑定</button>
+          <input type="text" id="bd-search" placeholder="搜索 openid / QQ / 昵称" spellcheck="false">
+        </div>
+        <div class="table-wrap"><table class="table" id="bd-users"></table></div>
+      </div>
+      <div class="card">
+        <h3>最近触发的未绑定用户 <span class="sub">发过 PB 指令或 /绑定 的未绑定用户；点「填入」后核实身份再绑定</span></h3>
+        <div class="table-wrap"><table class="table" id="bd-unbound"></table></div>
+      </div>
+      <div class="card">
+        <h3>群号映射 <span class="sub">主人在群里用 /绑定群 &lt;群号&gt; 绑定，也可以在这里编辑；群号无法校验，输错会把数据对应到别的群</span></h3>
+        <div class="inline-form" style="margin-bottom:12px">
+          <select id="bg-appid"></select>
+          <input type="text" id="bg-gid" placeholder="group_openid" spellcheck="false">
+          <input type="text" id="bg-no" placeholder="群号" spellcheck="false">
+          <label class="hint"><input type="checkbox" id="bg-force"> 强制改绑</label>
+          <button class="btn primary" id="bg-bind">保存</button>
+        </div>
+        <div class="table-wrap"><table class="table" id="bd-groups"></table></div>
+      </div>

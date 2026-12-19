@@ -1,0 +1,62 @@
+"""本插件自己发出的全部固定提示。
+
+这些文字不回显任何用户输入(QQ 号除外,目前也没有用到),在出站审核里按逐字一致走白名单(audit.whitelist),
+所以只能在这里集中定义;拼接用户内容的提示一律不允许出现在这里。
+
+违规分类在代码里只用中性的英文 ID 与对用户显示的 4 字名称;各分类的内部定义、细分与审核口径写在
+data/audit_prompt.md(不入库),bot 不会输出内部分类名与细分。
+"""
+
+from __future__ import annotations
+
+# ──────── 绑定 ──────────────────────────────────────────────────────────
+BIND_UNAVAILABLE = '因缺失重要验证算法，暂不支持自行绑定'
+NEED_BIND = '你还没有绑定 QQ 号，暂时无法使用 PB；目前只能由管理员在后台绑定'
+GROUP_BIND_OK = '已将本群绑定到指定的群号'
+GROUP_BIND_BAD = '群号格式不正确，应为 5~12 位数字'
+GROUP_BIND_CONFLICT = '该群号已绑定到其他群，请在面板中处理'
+GROUP_BIND_FAILED = '群号绑定失败，请稍后再试'
+
+# ──────── 拒绝服务(§0.1 第 5a 条) ─────────────────────────────────────
+REFUSE_NOT_WHITELISTED = '本群暂未开通 PB 服务'
+REFUSE_GROUP_UNBOUND = '本群尚未绑定群号，暂时无法使用 PB'
+REFUSE_NOT_FULL = '本群没有开启接收全部消息，暂时无法使用 PB'
+REFUSE_NO_PROACTIVE = '本群没有授权主动消息，暂时无法使用 PB'
+REFUSE_STATE_UNKNOWN = '暂时无法确认本群的接入状态，请稍后再试'
+PB_OFFLINE = 'PB 暂时离线，请稍后再试'
+
+# ──────── 出站 ──────────────────────────────────────────────────────────
+AUDIT_UNAVAILABLE = '审核暂不可用，本条消息未发送'
+FORWARD_UNSUPPORTED = '内容过长或为合并转发消息，官方机器人暂不支持发送'
+MEDIA_UNSUPPORTED = '因审核安全考虑，暂不支持发送语音和视频'
+GIF_UNSUPPORTED = '动图尚未支持'
+IMAGE_TOO_LARGE = '图片过大，本条消息未发送'
+IMAGE_FAILED = '图片处理失败，本条消息未发送'
+SEND_EMPTY = '（空消息）'
+
+# ──────── 违规分类:ID → 对用户显示的名称 ────────────────────────────────
+CATEGORIES: dict[str, str] = {
+    'sexual': '低俗内容',
+    'violence': '暴力内容',
+    'political': '敏感话题',
+    'illegal': '违法违规',
+    'abuse': '不当言论',
+    'self_harm': '危险行为',
+    'ads': '广告引流',
+    'privacy': '隐私信息',
+    'injection': '干扰审核',
+    'other': '其他违规',
+}
+FALLBACK_CATEGORY = 'other'
+
+
+def block_notice(category: str) -> str:
+    name = CATEGORIES.get(category) or CATEGORIES[FALLBACK_CATEGORY]
+    return f'该消息含有「{name}」，已被拦截'
+
+
+def all_fixed() -> frozenset[str]:
+    """全部固定提示(含每个分类的拦截提示),供白名单逐字比对。"""
+    texts = {v for k, v in globals().items() if k.isupper() and isinstance(v, str)}
+    texts.update(block_notice(c) for c in CATEGORIES)
+    return frozenset(texts)

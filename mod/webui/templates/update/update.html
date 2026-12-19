@@ -1,0 +1,27 @@
+      <div id="up-notice"></div>
+      <div class="card">
+        <h3>版本与更新 <span class="sub">在插件目录里用 git 从远程仓库拉取，成功后框架自动热重载本插件</span></h3>
+        <dl class="kv" id="up-info"></dl>
+        <div class="toolbar" style="margin:14px 0 0">
+          <button class="btn primary" id="up-check">检查更新</button>
+          <button class="btn" id="up-pull" disabled title="git pull --ff-only：只做快进，不覆盖本地修改">拉取更新</button>
+          <button class="btn danger" id="up-force" style="display:none"
+                  title="git fetch + git reset --hard：丢弃已跟踪文件的本地修改，data/ 不受影响">强制更新</button>
+          <button class="btn" id="up-init" style="display:none"
+                  title="按 __plugin_meta__ 的 github 地址关联远程，工作区文件全部保留">初始化为 git 仓库</button>
+          <button class="btn" id="up-reload" style="display:none">刷新面板</button>
+          <span class="hint" id="up-state"></span>
+        </div>
+      </div>
+      <div class="card" id="up-incoming-card" style="display:none">
+        <h3>待拉取的提交 <span class="sub" id="up-incoming-sub"></span></h3>
+        <div class="table-wrap"><table class="table" id="up-incoming"></table></div>
+      </div>
+      <div class="card" id="up-dirty-card" style="display:none">
+        <h3>本地改动 <span class="sub">这些已跟踪文件有本地修改；普通更新只做快进，可能因此失败</span></h3>
+        <ul class="plain-list mono" id="up-dirty"></ul>
+      </div>
+      <div class="card" id="up-output-card" style="display:none">
+        <h3>git 输出</h3>
+        <pre class="output" id="up-output"></pre>
+      </div>

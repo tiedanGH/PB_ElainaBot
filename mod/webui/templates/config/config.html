@@ -1,0 +1,18 @@
+      <div id="cf-warnings"></div>
+      <div class="card">
+        <h3>插件配置 <span class="sub">保存后立即生效（data/config.yaml）</span></h3>
+        <form id="cf-form" onsubmit="return false"></form>
+        <div class="toolbar" style="margin:14px 0 0">
+          <button class="btn primary" id="cf-save">保存配置</button>
+          <button class="btn" id="cf-reset">放弃修改</button>
+          <span class="hint" id="cf-state"></span>
+        </div>
+      </div>
+      <div class="card">
+        <h3>群 <span class="sub">记录过的群：白名单按 group_openid 配置；PB 服务还要求已绑定群号、全量、已授权主动消息</span></h3>
+        <div class="table-wrap"><table class="table" id="cf-groups"></table></div>
+      </div>
+      <div class="card">
+        <h3>Overflow 连接配置 <span class="sub">填进 PB 所在 Mirai Console 的 config/top.mrxiaom.overflow/config.json 的 connections</span></h3>
+        <pre class="output" id="cf-overflow"></pre>
+      </div>

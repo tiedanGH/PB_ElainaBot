@@ -1,0 +1,162 @@
+"""出站管线:格式转换、审核、预演 / 真实发送、被动凭证与主动消息、拦截留档。"""
+
+import base64
+import io
+import os
+import time
+
+import pytest
+from PIL import Image
+
+from conftest import APPID, bind_user, pass_reply, reject_reply, serve_group, set_config, tiny_png
+
+GID = 'GROUPOPENID0001'
+
+
+def _b64(data: bytes) -> str:
+    return 'base64://' + base64.b64encode(data).decode()
+
+
+@pytest.fixture
+def ob(env):
+    return env.m('outbound')
+
+
+@pytest.fixture
+def target(env, ob):
+    serve_group(env)
+    return ob.Target(APPID, 'group', GID, '123456789', '测试群')
+
+
+async def test_compose_text_rewrites_hints_and_neutralizes(env, ob, target):
+    out = await ob.compose(target, [{'type': 'text', 'data': {'text': '用 #pb help <qqbot-at-everyone/>'}}])
+    assert out.kind == 'text' and out.text == '用 /pb help ＜qqbot-at-everyone/＞' and out.pb_text == out.text
+
+
+async def test_compose_at_and_images(env, ob, target):
+    bind_user(env, 'USEROPENID000001', '10001', '甲')
+    msg = [{'type': 'reply', 'data': {'id': '5'}}, {'type': 'at', 'data': {'qq': '10001'}},
+           {'type': 'at', 'data': {'qq': 'all'}}, {'type': 'at', 'data': {'qq': '99999'}},
+           {'type': 'text', 'data': {'text': ' 结果：'}}, {'type': 'image', 'data': {'file': _b64(tiny_png())}}]
+    out = await ob.compose(target, msg)
+    assert out.kind == 'markdown' and len(out.images) == 1
+    assert out.text.startswith('<qqbot-at-user id="USEROPENID000001" />@99999  结果：')
+    assert out.pb_text == ' 结果：', '白名单与审核只看 PB 自己的文字'
+    assert '![' not in ob.render_text(out) and '[图片 8×8]' in ob.render_text(out)
+    assert '![#8px #8px](https://x/1.png)' in ob.render_text(out, ['https://x/1.png'])
+
+
+@pytest.mark.parametrize('seg, notice', [
+    ({'type': 'record', 'data': {'file': 'base64://AAAA'}}, 'MEDIA_UNSUPPORTED'),
+    ({'type': 'video', 'data': {'file': 'base64://AAAA'}}, 'MEDIA_UNSUPPORTED'),
+    ({'type': 'forward', 'data': {'id': '1'}}, 'FORWARD_UNSUPPORTED'),
+    ({'type': 'image', 'data': {'file': 'file:///etc/passwd'}}, 'IMAGE_FAILED'),
+])
+async def test_compose_unsupported_becomes_notice(env, ob, target, seg, notice):
+    out = await ob.compose(target, [{'type': 'text', 'data': {'text': 'x'}}, seg])
+    assert out == getattr(env.m('prompts'), notice)
+
+
+async def test_compose_gif_and_empty(env, ob, target):
+    frames = [Image.new('RGB', (8, 8), (80 * i, 0, 0)) for i in range(3)]
+    buf = io.BytesIO()
+    frames[0].save(buf, 'GIF', save_all=True, append_images=frames[1:])
+    assert await ob.compose(target, [{'type': 'image', 'data': {'file': _b64(buf.getvalue())}}]) == env.m('prompts').GIF_UNSUPPORTED
+    assert await ob.compose(target, [{'type': 'face', 'data': {'id': '1'}}]) is None
+
+
+async def test_dry_run_reviews_but_never_sends(env, ob, target):
+    env.llm.responder = pass_reply
+    entry = await ob.process(target, [{'type': 'text', 'data': {'text': '运行结果 42'}},
+                                      {'type': 'image', 'data': {'file': _b64(tiny_png())}}])
+    assert entry['status'] == 'dry_run' and '运行结果 42' in entry['content'] and entry['thumbs'][0]
+    assert env.sender.sent == [] and env.hosting.uploads == [] and len(env.llm.calls) == 1
+
+
+async def test_real_send_uses_passive_ref_and_uploads_after_audit(env, ob, target):
+    set_config(env, dry_run=False)
+    env.llm.responder = pass_reply
+    env.m('pool').register(target.key, 'MSG1', APPID)
+    entry = await ob.process(target, [{'type': 'text', 'data': {'text': '图'}},
+                                      {'type': 'image', 'data': {'file': _b64(tiny_png())}}], int_id=777)
+    assert entry['status'] == 'sent' and entry['route'] == '被动'
+    call = env.sender.sent[0]
+    assert call['scope'] == 'group' and call['target'] == GID and call['msg_id'] == 'MSG1'
+    assert call['msg_type'] == 2 and call['skip_suffix'] is True
+    assert '![#8px #8px](https://img.example.com/1.png)' in call['content'] and len(env.hosting.uploads) == 1
+
+
+async def test_failed_upload_keeps_text_and_other_images(env, ob, target):
+    set_config(env, dry_run=False)
+    env.llm.responder = pass_reply
+    env.hosting.fail = True
+    entry = await ob.process(target, [{'type': 'text', 'data': {'text': '图表'}},
+                                      {'type': 'image', 'data': {'file': _b64(tiny_png())}}])
+    assert entry['status'] == 'sent' and env.sender.sent[0]['content'] == '图表\n\n（图片上传失败）'
+
+
+async def test_dead_ref_is_dropped_and_retried_then_active(env, ob, target):
+    set_config(env, dry_run=False)
+    env.llm.responder = pass_reply
+    pool = env.m('pool')
+    now = time.time()
+    pool.register(target.key, 'DEAD', APPID, now=now)
+    pool.register(target.key, 'GOOD', APPID, now=now + 1)
+    env.sender.fail_codes = [40034005]
+    entry = await ob.process(target, [{'type': 'text', 'data': {'text': 'hello'}}])
+    assert entry['status'] == 'sent' and [c.get('msg_id') for c in env.sender.sent] == ['DEAD', 'GOOD']
+    assert env.sender.sent[1]['msg_type'] == 0
+    pool.clear()
+    entry = await ob.process(target, [{'type': 'text', 'data': {'text': 'again'}}])
+    assert entry['route'] == '主动' and 'msg_id' not in env.sender.sent[-1]
+    stats = env.m('store').active_stats()
+    assert stats[0]['target'] == 'group:123456789' and stats[0]['ok'] == 1
+
+
+async def test_send_failure_other_code_is_recorded(env, ob, target):
+    set_config(env, dry_run=False)
+    env.llm.responder = pass_reply
+    env.sender.fail_codes = [40034100]
+    entry = await ob.process(target, [{'type': 'text', 'data': {'text': 'hello'}}])
+    assert entry['status'] == 'failed' and '40034100' in entry['route']
+    assert env.m('store').active_stats()[0]['fail'] == 1
+
+
+async def test_block_archives_and_sends_category_notice(env, ob, target):
+    set_config(env, dry_run=False)
+    env.llm.responder = reject_reply('ads')
+    env.m('actions').note_trigger(target.key, {'user_openid': 'USEROPENID000001', 'user_qq': '10001', 'command': '#pb run x'})
+    entry = await ob.process(target, [{'type': 'text', 'data': {'text': '加群领福利'}},
+                                      {'type': 'image', 'data': {'file': _b64(tiny_png())}}],
+                             ctx=env.m('actions')._trigger(target.key))
+    assert entry['status'] == 'blocked' and env.hosting.uploads == [], '没通过审核的图片不上传图床'
+    assert env.sender.sent[0]['content'] == env.m('prompts').block_notice('ads')
+    total, rows = env.m('store').archive_query()
+    assert total == 1 and rows[0]['category'] == 'ads' and rows[0]['user_qq'] == '10001' and rows[0]['command'] == '#pb run x'
+    assert os.path.isfile(os.path.join(env.m('paths').DATA_DIR, 'archive', rows[0]['images'][0]))
+
+
+async def test_unavailable_sends_notice_every_time(env, ob, target):
+    set_config(env, dry_run=False)
+    env.llm.responder = lambda *a: 'garbage'
+    for _ in range(2):
+        await ob.process(target, [{'type': 'text', 'data': {'text': 'hello'}}])
+    assert [c['content'] for c in env.sender.sent] == [env.m('prompts').AUDIT_UNAVAILABLE] * 2
+
+
+async def test_fixed_prompt_text_from_pb_is_whitelisted(env, ob, target):
+    set_config(env, dry_run=False)
+    entry = await ob.process(target, [{'type': 'text', 'data': {'text': env.m('prompts').PB_OFFLINE}}])
+    assert entry['status'] == 'sent' and env.llm.calls == []
+
+
+async def test_resolve_targets(env, ob):
+    serve_group(env, 'GROUPOPENID0002', '22222222', proactive=False)
+    t, reason = await ob.resolve_group(APPID, '22222222')
+    assert t is None and reason == env.m('prompts').REFUSE_NO_PROACTIVE
+    t, reason = await ob.resolve_group(APPID, '99999999')
+    assert t is None and reason == '群号未绑定'
+    bind_user(env, 'USEROPENID000002', '10002')
+    t, _ = ob.resolve_user(APPID, '10002')
+    assert (t.scope, t.openid) == ('private', 'USEROPENID000002')
+    assert ob.resolve_user(APPID, '10003')[0] is None

@@ -1,0 +1,2 @@
+# 仓库开着 core.autocrlf:shell 脚本检出成 CRLF 后 bash 会报 $'\r' 错误,固定用 LF
+*.sh text eol=lf

@@ -1,0 +1,75 @@
+# PB_ElainaBot
+
+ElainaBot_v2 插件：把 PB 框架（[mirai-compiler-framework](https://github.com/tiedanGH/mirai-compiler-framework)，运行在 Mirai Console 上）经 [Overflow](https://github.com/MrXiaoM/Overflow)（OneBot v11）桥接到 QQ 官方机器人。
+
+```
+QQ 开放平台 ⇄ ElainaBot_v2 ⇄ 本插件（OneBot v11 正向 WebSocket 端点）⇄ Overflow ⇄ Mirai Console + PB
+```
+
+- **入站**：只把「`/` + PB 指令名」转给 PB，开头的 `/` 换成 PB 端的指令前缀（默认 `#`）。触发者必须已绑定 QQ 号，群必须在白名单里、已绑定群号、是全量群并授权了主动消息；不满足时回固定提示。
+- **出站**：PB 发出的每一条消息先做格式转换（指令提示改回 `/`、PB 文字里的 @ 标记换成全角、@ 段转成官方 @、图片转 Markdown），再经中央 LLM 审核文字与图片，通过后才上传图床并发送；审核失败、超时或不可用一律拦截。
+- **被动消息池**：每条收到的消息都登记被动凭证，发送时优先被动回复，池里没有可用凭证再推主动消息。
+
+## 部署
+
+### 1. ElainaBot 侧
+
+1. 把仓库放到 `plugins/PB_ElainaBot`（推荐 `git clone`；用压缩包部署的，可以在面板「更新」页「初始化为 git 仓库」）。
+2. 在「插件管理 → 机器人绑定」里把本插件**只绑定到 PB 专用的官方机器人**。本插件没有绑定机器人时不处理任何消息。
+3. **其他插件必须各自绑定到自己的机器人。** 框架的绑定只在插件一侧生效：没有绑定机器人的插件会收到所有机器人的消息，包括 PB 机器人的消息；它们的回复不经过本插件的审核。
+4. PB 机器人的配置里要有 `robot_qq`（Overflow 把它当作 bot 账号，没有时拒绝连接）与 `owner_ids`（`/绑定群` 仅主人可用）。
+5. 建议关闭 PB 机器人的 `message.send_error_response`：主动消息发送失败时，框架会自动向同一目标发送 `api_error` 模板。
+6. 把审核口径写在 `plugins/PB_ElainaBot/data/audit_prompt.md`（不入库，内容为各违规分类的定义与判定标准，分类 ID 见 `mod/prompts.py`）。**文件缺失或为空时，PB 的输出全部拦截。**
+7. 在面板「PB 框架桥接 → 配置」里选择审核服务商与模型（**模型必须支持读图**），把要开放的群加入白名单。
+
+### 2. Overflow 与 Mirai Console 侧
+
+1. Overflow 配置（`config/top.mrxiaom.overflow/config.json`）的 `connections` 里加一条正向 WebSocket 连接。面板「配置」页底部会给出可直接粘贴的 JSON：
+
+   ```json
+   {"enable": true, "type": "websocket", "host": "ws://127.0.0.1:18095/onebot/<appid>", "token": "<面板里的 token>", "no_platform": true}
+   ```
+
+   `host` 后面不要再加查询参数（Overflow 会自己追加 `?access_token=`）。
+2. **先启动 ElainaBot，再启动 Mirai Console。** Overflow 首次连接失败、或启动序列出错时会直接关闭 Mirai Console；不想这样可以给 JVM 加 `-Doverflow.not-exit=true`。之后断线由 Overflow 自动重连。
+3. Mirai Console 的指令前缀 `commandPrefix` 必须与本插件配置的「PB 端指令前缀」一致（默认 `#`），并在 Mirai Console 里给用户授予 PB 指令权限。
+4. PB 的快捷前缀不能是 `#`，也不能是 `#` 加字母或汉字（默认的 `##` 不冲突）；`enable_censor` 保持关闭；PB 的长输出会转成合并转发，目前只会得到「暂不支持」的提示。
+
+### 3. 绑定与上线
+
+- 群号：主人在群里发送 `/绑定群 <群号>`，或在面板「绑定」页编辑。
+- 用户：`/绑定` 暂不可用（任何人发送都只回固定提示）；在面板「绑定」页核实身份后人工绑定 QQ 号，「最近触发的未绑定用户」里可以一键填入。
+- 新装时默认开启**预演模式**：照常转换与审核，但不向官方发送任何消息，结果在「出站记录」里查看。确认审核结果无误后，再在配置页关闭预演。
+
+## 指令
+
+| 指令 | 说明 |
+|---|---|
+| `/pb` `/run` `/bk` `/img` `/glot` `/f` 等 PB 指令（含中文别名） | 转给 PB；英文指令名不区分大小写 |
+| `/绑定` | 暂不可用，回复「因缺失重要验证算法，暂不支持自行绑定」 |
+| `/绑定群 <群号>` | 仅主人：把当前群绑定到群号 |
+
+快捷前缀（`##项目`）与以 `run` 开头的普通消息（自定义运行）不转发；`##项目` 可以用 `/run 项目` 代替。
+
+## 面板
+
+概览（连接、审核状态、被动消息池）、绑定、出站记录、拦截留档（可搜索筛选，含图片）、统计、配置、更新（按 commit 检查与拉取）。
+
+## 暂不支持
+
+合并转发（含 PB 的长文本输出）、语音、视频、GIF 动图、撤回，均回固定提示或返回失败。
+
+## 开发
+
+- 测试：在能 import 框架 `core` 包的 Python 3.11+ 环境里运行（框架依赖加 `tests/requirements-test.txt`）：
+
+  ```bash
+  FRAMEWORK_ROOT=<ElainaBot_v2 根目录> python -m pytest tests
+  ```
+
+  测试只用临时沙箱与本地裸仓库，不连接官方接口与外部网络。
+- 同步到本地测试环境（只同步已提交的文件，有未提交改动时拒绝运行）：
+
+  ```bash
+  bash tools/sync_to_test.sh <测试环境框架的 plugins 目录>
+  ```

@@ -1,0 +1,15 @@
+      <div class="card">
+        <h3>拦截留档 <span class="sub">被审核拦截的内容（文本与图片）保存在本地 data/，可按关键字、分类、群、用户与时间筛选</span></h3>
+        <div class="filters">
+          <input type="text" id="ar-keyword" placeholder="关键字" spellcheck="false">
+          <select id="ar-category"><option value="">全部分类</option></select>
+          <input type="text" id="ar-group" placeholder="群号或 group_openid" spellcheck="false">
+          <input type="text" id="ar-user" placeholder="QQ 号或 openid" spellcheck="false">
+          <input type="date" id="ar-since" title="起始日期">
+          <input type="date" id="ar-until" title="结束日期（含当天）">
+          <button class="btn primary" id="ar-search">查询</button>
+        </div>
+        <div class="table-wrap"><table class="table" id="ar-list"></table></div>
+        <div class="toolbar" style="margin:12px 0 0"><button class="btn small" id="ar-prev">上一页</button>
+          <button class="btn small" id="ar-next">下一页</button><span class="hint" id="ar-page"></span></div>
+      </div>

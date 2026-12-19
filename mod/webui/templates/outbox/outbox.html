@@ -1,0 +1,13 @@
+      <div class="card">
+        <h3>出站记录 <span class="sub">最近的出站消息（预演与真实发送都记，重启后清空）；预演模式下消息只到这里为止</span></h3>
+        <div class="filters">
+          <select id="ob-status">
+            <option value="">全部</option>
+            <option value="dry_run">预演</option>
+            <option value="sent">已发送</option>
+            <option value="blocked">已拦截</option>
+            <option value="failed">发送失败</option>
+          </select>
+        </div>
+        <div class="table-wrap"><table class="table" id="ob-list"></table></div>
+      </div>

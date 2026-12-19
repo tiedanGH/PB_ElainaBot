@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PB 框架桥接</title>
+  <script>
+    (function () {
+      try {
+        var m = localStorage.getItem('pb-bridge-theme') || 'auto';
+        var dark = m === 'dark' || (m !== 'light' && localStorage.getItem('elaina_dark') === '1');
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+__MAIN_CSS__
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="icon-sprite" aria-hidden="true">
+    <symbol id="i-refresh" viewBox="0 0 24 24">
+      <path stroke-width="2.1" d="M20 13.6a8.4 8.4 0 1 1-2.06-7.54"/>
+      <path stroke-width="2.1" d="M20.6 3.8v5.4h-5.4"/>
+    </symbol>
+    <symbol id="i-fullscreen" viewBox="0 0 24 24">
+      <path d="M4 8.5V5.4A1.4 1.4 0 0 1 5.4 4h3.1M15.5 4h3.1A1.4 1.4 0 0 1 20 5.4v3.1M20 15.5v3.1a1.4 1.4 0 0 1-1.4 1.4h-3.1M8.5 20H5.4A1.4 1.4 0 0 1 4 18.6v-3.1"/>
+    </symbol>
+    <symbol id="i-theme-auto" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8"/>
+      <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="i-theme-light" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="4"/>
+      <path d="M12 2.6v2.3M12 19.1v2.3M2.6 12h2.3M19.1 12h2.3M4.4 4.4l1.6 1.6M18 18l1.6 1.6M4.4 19.6l1.6-1.6M18 6l1.6-1.6"/>
+    </symbol>
+    <symbol id="i-theme-dark" viewBox="0 0 24 24">
+      <path d="M20.5 14.4A8.6 8.6 0 0 1 9.6 3.5a8.6 8.6 0 1 0 10.9 10.9z"/>
+    </symbol>
+  </svg>
+
+  <div class="sticky">
+    <header class="topbar">
+      <div class="brand">__ICON__<span>PB 框架桥接</span></div>
+      <div class="top-actions">
+        <button id="btn-refresh" class="icon-btn" title="刷新当前标签"><svg class="ui-icon"><use href="#i-refresh"/></svg></button>
+        <button id="btn-full" class="icon-btn" title="新窗口全屏打开"><svg class="ui-icon"><use href="#i-fullscreen"/></svg></button>
+        <button id="btn-theme" class="icon-btn" title="主题：自动（跟随主面板）"><svg class="ui-icon"><use href="#i-theme-auto"/></svg></button>
+      </div>
+    </header>
+    <nav class="tabs">
+      <button class="tab active" data-tab="overview">概览</button>
+      <button class="tab" data-tab="bindings">绑定</button>
+      <button class="tab" data-tab="outbox">出站记录</button>
+      <button class="tab" data-tab="archive">拦截留档</button>
+      <button class="tab" data-tab="stats">统计</button>
+      <button class="tab" data-tab="config">配置</button>
+      <button class="tab" data-tab="update">更新<span class="tab-badge" id="update-badge" title="远程有新版本"></span></button>
+    </nav>
+  </div>
+
+  <main>
+    <section id="tab-overview" class="panel active">
+__OVERVIEW_HTML__
+    </section>
+    <section id="tab-bindings" class="panel">
+__BINDINGS_HTML__
+    </section>
+    <section id="tab-outbox" class="panel">
+__OUTBOX_HTML__
+    </section>
+    <section id="tab-archive" class="panel">
+__ARCHIVE_HTML__
+    </section>
+    <section id="tab-stats" class="panel">
+__STATS_HTML__
+    </section>
+    <section id="tab-config" class="panel">
+__CONFIG_HTML__
+    </section>
+    <section id="tab-update" class="panel">
+__UPDATE_HTML__
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <div id="modal" class="modal" hidden><div class="modal-box"><button class="btn small modal-close" id="modal-close">关闭</button><div id="modal-body"></div></div></div>
+
+  <script>
+const ROUTE = '__ROUTE__';
+__SCRIPTS__
+  </script>
+</body>
+</html>

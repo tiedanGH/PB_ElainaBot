@@ -1,0 +1,33 @@
+# --- 本地计划文档：始终只在本地，不推送 ---
+PLAN.md
+
+# --- 运行时数据：配置、绑定库、群号映射、审核记录、日志 ---
+data/
+!data/.gitkeep
+
+# --- 本地敏感文件 ---
+.env
+*.local.*
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- IDE / 编辑器 / 系统 ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# --- 备份 ---
+*.bak

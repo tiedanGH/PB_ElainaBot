@@ -1,0 +1,51 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:   # 框架更新后可在 Actions 页手动跑一次，确认仍然兼容
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 框架支持的最低版本与当前常用版本
+        python-version: ['3.11', '3.13']
+    steps:
+      - name: Checkout ElainaBot_v2 framework
+        uses: actions/checkout@v7
+        with:
+          repository: ElainaCore/ElainaBot_v2
+          path: ElainaBot_v2
+
+      - name: Checkout PB_ElainaBot plugin
+        uses: actions/checkout@v7
+        with:
+          path: ElainaBot_v2/plugins/PB_ElainaBot
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            ElainaBot_v2/requirements.txt
+            ElainaBot_v2/plugins/PB_ElainaBot/tests/requirements-test.txt
+
+      - name: Install dependencies
+        run: pip install -r ElainaBot_v2/requirements.txt -r ElainaBot_v2/plugins/PB_ElainaBot/tests/requirements-test.txt
+
+      - name: Run tests
+        working-directory: ElainaBot_v2
+        env:
+          FRAMEWORK_ROOT: ${{ github.workspace }}/ElainaBot_v2
+          PYTHONUNBUFFERED: '1'
+        run: python -m pytest plugins/PB_ElainaBot/tests -q
