@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from ... import audit, config, framework, onebot
+from ... import config, framework
+from ...audit import reviewer as audit
+from ...onebot import server as onebot
 from .common import known_groups
 
 

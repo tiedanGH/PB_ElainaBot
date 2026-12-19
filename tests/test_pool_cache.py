@@ -2,7 +2,7 @@
 
 
 def test_pool_picks_soonest_expiring_and_counts_uses(env):
-    pool = env.m('pool')
+    pool = env.m('outbound.pool')
     key = pool.group_key('G1')
     pool.register(key, 'M1', now=1000)
     pool.register(key, 'M2', now=1100)
@@ -13,7 +13,7 @@ def test_pool_picks_soonest_expiring_and_counts_uses(env):
 
 
 def test_pool_dedupes_and_keeps_counts(env):
-    pool = env.m('pool')
+    pool = env.m('outbound.pool')
     key = pool.user_key('U1')
     pool.register(key, 'M1', now=0)
     pool.acquire(key, now=1)
@@ -22,7 +22,7 @@ def test_pool_dedupes_and_keeps_counts(env):
 
 
 def test_pool_expiry_cap_and_drop(env):
-    pool = env.m('pool')
+    pool = env.m('outbound.pool')
     key = pool.group_key('G2')
     pool.register(key, 'OLD', now=0)
     assert pool.acquire(key, now=pool.TTL + 1) is None, '59 分钟后过期'
@@ -35,7 +35,7 @@ def test_pool_expiry_cap_and_drop(env):
 
 
 def test_msgcache_roundtrip_and_eviction(env):
-    msgcache = env.m('msgcache')
+    msgcache = env.m('onebot.msgcache')
     a = msgcache.put({'message_type': 'group', 'message': []}, official_id='OFF1', appid='A')
     b = msgcache.put({'message_type': 'group', 'message': []}, appid='A')
     assert a != b and 0 < a < 2 ** 31 and 0 < b < 2 ** 31

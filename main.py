@@ -16,7 +16,7 @@ __plugin_meta__ = {
     'name': 'PB 官方机器人桥接',
     'author': '铁蛋',
     'description': '把 PB 框架经 Overflow 桥接到 QQ 官方机器人：绑定与准入、指令转发、出站全量审核、被动消息池与 Web 面板',
-    'version': '0.1.1',
+    'version': '0.1.2',
     'github': 'https://github.com/tiedanGH/PB_ElainaBot',
 }
 
@@ -27,7 +27,7 @@ from core.plugin.decorators import on_load, on_unload
 from .mod import state as _state
 _state.capture_ctx(_ctx_mod.ctx)
 
-from .mod import commands  # noqa: E402,F401  消息入口、/绑定、/绑定群(@handler 注册)
+from .mod.dispatcher import commands  # noqa: E402,F401  消息入口、/绑定、/绑定群(拦截器与 @handler 注册)
 from .mod import lifecycle  # noqa: E402
 
 

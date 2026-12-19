@@ -11,7 +11,7 @@ import random
 import time
 from collections import OrderedDict
 
-from . import state
+from .. import state
 
 CAPACITY = 3000
 _MASK = 0x7FFFFFFF

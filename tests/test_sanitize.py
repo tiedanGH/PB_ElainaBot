@@ -5,7 +5,7 @@ import pytest
 
 @pytest.fixture
 def sanitize(env):
-    return env.m('sanitize')
+    return env.m('outbound.sanitize')
 
 
 @pytest.mark.parametrize('src, want', [

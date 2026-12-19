@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 
-from . import config, framework, prompts, state, store
+from .. import config, framework, prompts, state, store
 
 _REFRESH_INTERVAL = 60.0
 

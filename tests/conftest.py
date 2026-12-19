@@ -269,7 +269,7 @@ def clean(env):
         if not name.startswith('__') and name not in ('update_lock', 'update_check'):
             delattr(persist, name)
     env.m('framework').reset_bound_cache()
-    env.m('templates').load()
+    env.m('audit.templates').load()
     env.app.plugin_manager.bindings = {PLUGIN_NAME: [APPID]}
     env.sender.reset()
     env.other_bot.sender.reset()

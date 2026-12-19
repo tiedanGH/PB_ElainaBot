@@ -6,7 +6,7 @@
     启动序列里任何一步出错它会直接关掉 Mirai Console,所以宁可在握手时拒绝,也不返回残缺的数据
   · 不推 heartbeat / lifecycle 元事件:Overflow 收到即丢,存活检测靠 WebSocket 的 ping/pong(aiohttp 自动应答)
   · Overflow 同一时间只允许一个请求在途、每个请求 10 秒超时,所以每个 action 都要尽快应答;发消息类 action
-    先分配整数 message_id 立即应答,转换、审核与发送放到后台(见 actions.py)
+    先分配整数 message_id 立即应答,转换、审核与发送放到后台(见 onebot/actions.py)
   · Overflow 在收到最后一个 get_group_member_list 的应答之前还没把 bot 注册好,这期间推来的事件会被它永久搁置,
     所以连接后要等启动序列走完(再留一点余量)才推事件;断线重连时 Overflow 不重走启动序列,按超时直接放行
 
@@ -22,7 +22,7 @@ import time
 
 from aiohttp import WSMsgType, web
 
-from . import config, framework, state
+from .. import config, framework, state
 
 HOST = '127.0.0.1'
 _MAX_MSG = 64 * 1024 * 1024          # PB 的 base64 图片可能很大

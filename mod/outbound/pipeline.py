@@ -16,8 +16,12 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from . import (admission, audit, config, framework, media, msgcache, outbox, paths, pool, prompts, state, store,
-               templates)
+from .. import config, framework, paths, prompts, state, store
+from ..audit import reviewer as audit
+from ..audit import templates
+from ..dispatcher import admission
+from ..onebot import msgcache
+from . import media, outbox, pool
 from .sanitize import sanitize_pb_text
 
 _IMG_TOKEN = '\x00IMG{}\x00'

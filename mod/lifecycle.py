@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import asyncio
 
-from . import audit, config, framework, onebot, store, templates
+from . import config, framework, store
+from .audit import reviewer as audit
+from .audit import templates
+from .onebot import server as onebot
 from .ops import updater
 from .webui import main as webui
 
@@ -62,7 +65,7 @@ async def start() -> None:
                        f'服务机器人 {len(served)} 个，白名单群 {len(cfg["group_whitelist"])} 个'
                        + ('' if served else '（本插件还没有绑定机器人，不处理任何消息）'))
     if not audit.load_prompt():
-        framework.log.warning('[审核] 缺少审核口径（mod/audit_prompt.md），PB 的输出将全部拦截')
+        framework.log.warning('[审核] 缺少审核口径（mod/audit/audit_prompt.md），PB 的输出将全部拦截')
 
 
 async def stop() -> None:

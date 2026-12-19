@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from . import router
+from ..dispatcher import router
 
 # <qqbot-at-user ...>、</qqbot-at-user>、<qqbot-at-everyone .../>,允许空白与大小写变化;没有右尖括号也要中和左尖括号
 _QQBOT_AT_RE = re.compile(r'<(\s*/?\s*qqbot-at-(?:user|everyone)\b[^<>]*)(>?)', re.IGNORECASE)

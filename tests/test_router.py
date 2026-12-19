@@ -5,7 +5,7 @@ import pytest
 
 @pytest.fixture
 def router(env):
-    return env.m('router')
+    return env.m('dispatcher.router')
 
 
 @pytest.mark.parametrize('text, cmd', [

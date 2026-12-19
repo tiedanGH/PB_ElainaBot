@@ -22,7 +22,7 @@ def free_port() -> int:
 
 @pytest.fixture
 async def server(env, monkeypatch):
-    onebot = env.m('onebot')
+    onebot = env.m('onebot.server')
     monkeypatch.setattr(onebot, '_READY_DELAY', 0.05)
     monkeypatch.setattr(onebot, '_RECONNECT_GRACE', 0.2)
     set_config(env, onebot_port=free_port(), onebot_token='secret-token')
@@ -123,9 +123,9 @@ async def test_send_actions_reply_immediately_and_process_in_background(env, ser
         assert r['status'] == 'failed'
         for _ in range(50):
             await asyncio.sleep(0.02)
-            if len(env.m('outbox').recent(10)) >= 4:
+            if len(env.m('outbound.outbox').recent(10)) >= 4:
                 break
-        contents = [e['content'] for e in env.m('outbox').recent(10) if e['origin'] == 'plugin']
+        contents = [e['content'] for e in env.m('outbound.outbox').recent(10) if e['origin'] == 'plugin']
         prompts = env.m('prompts')
         assert contents.count(prompts.AUDIT_UNAVAILABLE) == 2 and prompts.FORWARD_UNSUPPORTED in contents
         await ws.close()

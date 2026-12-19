@@ -18,7 +18,7 @@ def _gif(frames: int) -> bytes:
 
 
 def test_sniff_formats(env):
-    media = env.m('media')
+    media = env.m('outbound.media')
     assert media.sniff(tiny_png()) == 'image/png'
     out = io.BytesIO()
     Image.new('RGB', (4, 4)).save(out, 'JPEG')
@@ -30,7 +30,7 @@ def test_sniff_formats(env):
 
 
 def test_prepare_rejects_animated_gif_and_converts_static(env):
-    media = env.m('media')
+    media = env.m('outbound.media')
     with pytest.raises(media.ImageError) as e:
         media.prepare(_gif(3))
     assert e.value.kind == 'gif'
@@ -41,7 +41,7 @@ def test_prepare_rejects_animated_gif_and_converts_static(env):
 
 
 def test_compress_and_fit_total(env):
-    media = env.m('media')
+    media = env.m('outbound.media')
     noisy = Image.frombytes('RGB', (600, 600), os.urandom(600 * 600 * 3))
     out = io.BytesIO()
     noisy.save(out, 'PNG')
@@ -57,7 +57,7 @@ def test_compress_and_fit_total(env):
 
 
 async def test_load_supports_base64_and_refuses_local_files(env):
-    media = env.m('media')
+    media = env.m('outbound.media')
     data = tiny_png()
     assert await media.load('base64://' + base64.b64encode(data).decode()) == data
     for bad in ('file:///etc/passwd', '/etc/passwd', 'C:\\x.png'):
@@ -68,14 +68,14 @@ async def test_load_supports_base64_and_refuses_local_files(env):
 @pytest.mark.parametrize('url', ['http://127.0.0.1/x.png', 'http://10.0.0.8/x', 'http://192.168.1.1/a', 'http://[::1]/x',
                                  'http://169.254.169.254/latest', 'ftp://1.1.1.1/x', 'http://0.0.0.0/'])
 async def test_check_url_blocks_internal_addresses(env, url):
-    assert await env.m('media').check_url(url) is False
+    assert await env.m('outbound.media').check_url(url) is False
 
 
 async def test_check_url_allows_public_ip_literal(env):
-    assert await env.m('media').check_url('https://1.1.1.1/x.png') is True
+    assert await env.m('outbound.media').check_url('https://1.1.1.1/x.png') is True
 
 
 def test_markdown_image_syntax(env):
-    media = env.m('media')
+    media = env.m('outbound.media')
     img = media.prepare(tiny_png(size=(20, 10)))
     assert media.markdown_image('https://img/x.png', img) == '![#20px #10px](https://img/x.png)'

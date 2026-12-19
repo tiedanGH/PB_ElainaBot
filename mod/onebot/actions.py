@@ -14,7 +14,9 @@ from __future__ import annotations
 import asyncio
 import time
 
-from . import framework, msgcache, outbound, prompts, state, store
+from .. import framework, prompts, state, store
+from ..outbound import pipeline as outbound
+from . import msgcache
 
 APP_NAME = 'pb-onebot'
 _RESOLVE_TIMEOUT = 6.0

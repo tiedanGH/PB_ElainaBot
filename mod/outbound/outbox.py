@@ -11,7 +11,7 @@ import io
 import time
 from collections import deque
 
-from . import state
+from .. import state
 
 CAPACITY = 300
 _THUMB = 320

@@ -15,7 +15,8 @@ import asyncio
 
 from core.plugin.decorators import handler, interceptor
 
-from . import framework, inbound, prompts, store
+from .. import framework, prompts, store
+from . import inbound
 
 _MESSAGE_EVENTS = list(inbound.MESSAGE_EVENTS)
 

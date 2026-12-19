@@ -19,7 +19,7 @@ def _b64(data: bytes) -> str:
 
 @pytest.fixture
 def ob(env):
-    return env.m('outbound')
+    return env.m('outbound.pipeline')
 
 
 @pytest.fixture
@@ -76,7 +76,7 @@ async def test_dry_run_reviews_but_never_sends(env, ob, target):
 async def test_real_send_uses_passive_ref_and_uploads_after_audit(env, ob, target):
     set_config(env, dry_run=False)
     env.llm.responder = pass_reply
-    env.m('pool').register(target.key, 'MSG1', APPID)
+    env.m('outbound.pool').register(target.key, 'MSG1', APPID)
     entry = await ob.process(target, [{'type': 'text', 'data': {'text': '图'}},
                                       {'type': 'image', 'data': {'file': _b64(tiny_png())}}], int_id=777)
     assert entry['status'] == 'sent' and entry['route'] == '被动'
@@ -98,7 +98,7 @@ async def test_failed_upload_keeps_text_and_other_images(env, ob, target):
 async def test_dead_ref_is_dropped_and_retried_then_active(env, ob, target):
     set_config(env, dry_run=False)
     env.llm.responder = pass_reply
-    pool = env.m('pool')
+    pool = env.m('outbound.pool')
     now = time.time()
     pool.register(target.key, 'DEAD', APPID, now=now)
     pool.register(target.key, 'GOOD', APPID, now=now + 1)
@@ -125,10 +125,10 @@ async def test_send_failure_other_code_is_recorded(env, ob, target):
 async def test_block_archives_and_sends_category_notice(env, ob, target):
     set_config(env, dry_run=False)
     env.llm.responder = reject_reply('ads')
-    env.m('actions').note_trigger(target.key, {'user_openid': 'USEROPENID000001', 'user_qq': '10001', 'command': '#pb run x'})
+    env.m('onebot.actions').note_trigger(target.key, {'user_openid': 'USEROPENID000001', 'user_qq': '10001', 'command': '#pb run x'})
     entry = await ob.process(target, [{'type': 'text', 'data': {'text': '加群领福利'}},
                                       {'type': 'image', 'data': {'file': _b64(tiny_png())}}],
-                             ctx=env.m('actions')._trigger(target.key))
+                             ctx=env.m('onebot.actions')._trigger(target.key))
     assert entry['status'] == 'blocked' and env.hosting.uploads == [], '没通过审核的图片不上传图床'
     assert env.sender.sent[0]['content'] == env.m('prompts').block_notice('ads')
     total, rows = env.m('store').archive_query()

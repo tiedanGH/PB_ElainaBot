@@ -79,7 +79,7 @@ async def test_bindings_routes(env, webui):
 
 async def test_records_routes(env, webui):
     ui, web_pages = webui
-    env.m('outbox').record({'status': 'dry_run', 'content': 'x', 'origin': 'pb'})
+    env.m('outbound.outbox').record({'status': 'dry_run', 'content': 'x', 'origin': 'pb'})
     assert (await _get(web_pages, ui, '/outbox'))['items'][0]['content'] == 'x'
     assert (await _get(web_pages, ui, '/outbox', {'status': 'sent'}))['items'] == []
     aid = env.m('store').archive_add({'appid': APPID, 'category': 'ads', 'text': '广告'})

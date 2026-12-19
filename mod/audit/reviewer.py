@@ -1,7 +1,7 @@
 """出站审核:中央 LLM(ai_llm)审核 PB 将要发出的最终内容(文字 + 图片),失败一律拦截。
 
 只有两类内容不送审:本插件自己的固定提示(prompts.py,逐字一致)与命中模板白名单的 PB 硬编码回复
-(templates.py,其中的用户自定义值仍送审)。其余整条送审。
+(audit/templates.py,其中的用户自定义值仍送审)。其余整条送审。
 
 PB 的输出完全由用户代码决定,可以专门构造内容诱导审核模型判为通过,所以沿用 LGTBot自动部署 review.py 的
 五层确定性防御(都是同一作者的插件):
@@ -11,7 +11,7 @@ PB 的输出完全由用户代码决定,可以专门构造内容诱导审核模�
   4. nonce 回显校验:判为通过却没有回显正确 nonce 时按拦截处理
   5. 确定性预扫描:命中典型注入写法直接拦截,不调用模型
 
-审核口径(各分类的定义、细分与判定标准)随仓库提供在 mod/audit_prompt.md;data/audit_prompt.md 存在且非空时优先使用
+审核口径(各分类的定义、细分与判定标准)随仓库提供在 mod/audit/audit_prompt.md;data/audit_prompt.md 存在且非空时优先使用
 (本地覆盖,不入库)。两份都缺失或为空时全部拦截。
 任何异常、超时、无法解析、缺字段一律按「审核暂不可用」拦截,不设旁路开关。
 """
@@ -27,7 +27,7 @@ import secrets
 from collections import OrderedDict
 from dataclasses import dataclass
 
-from . import config, framework, paths, prompts, state, store
+from .. import config, framework, paths, prompts, state, store
 
 RULES_VERSION = 1
 CONSUMER = 'pb_outbound_audit'
@@ -119,7 +119,7 @@ TRACKED_PROMPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'audit
 
 
 def prompt_source() -> tuple[str, str]:
-    """(路径, 内容):本地覆盖 data/audit_prompt.md 优先,其次随仓库提供的 mod/audit_prompt.md;都没有返回空串。"""
+    """(路径, 内容):本地覆盖 data/audit_prompt.md 优先,其次随仓库提供的 mod/audit/audit_prompt.md;都没有返回空串。"""
     for path in (paths.data_file(paths.AUDIT_PROMPT_FILE), TRACKED_PROMPT):
         try:
             with open(path, encoding='utf-8') as f:
@@ -262,7 +262,7 @@ async def review(parts: list[str], images=()) -> Verdict:
     criteria = load_prompt()
     if not criteria:
         store.count_audit('unavailable')
-        return Verdict('unavailable', reason='缺少审核口径（mod/audit_prompt.md 与 data/audit_prompt.md 都缺失或为空）',
+        return Verdict('unavailable', reason='缺少审核口径（mod/audit/audit_prompt.md 与 data/audit_prompt.md 都缺失或为空）',
                        source='error')
     hits = scan_injection('\n'.join(parts))
     if hits:

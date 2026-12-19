@@ -15,7 +15,12 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from . import actions, admission, config, framework, msgcache, onebot, outbound, pool, prompts, router, store
+from .. import config, framework, prompts, store
+from ..onebot import actions, msgcache
+from ..onebot import server as onebot
+from ..outbound import pipeline as outbound
+from ..outbound import pool
+from . import admission, router
 
 MESSAGE_EVENTS = ('GROUP_AT_MESSAGE_CREATE', 'GROUP_MESSAGE_CREATE', 'C2C_MESSAGE_CREATE')
 _MENTION_TOKEN_RE = re.compile(r'<@!?([^>\s]+)>')

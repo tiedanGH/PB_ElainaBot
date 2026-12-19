@@ -10,7 +10,7 @@ from conftest import pass_reply, reject_reply, tiny_png
 
 @pytest.fixture
 def audit(env):
-    return env.m('audit')
+    return env.m('audit.reviewer')
 
 
 def test_neutralize_breaks_delimiters_and_templates(audit):
@@ -50,7 +50,7 @@ def test_interpret_requires_nonce_for_pass(audit):
 
 async def test_review_pass_with_images_and_prompt_structure(env, audit):
     env.llm.responder = pass_reply
-    img = env.m('media').prepare(tiny_png())
+    img = env.m('outbound.media').prepare(tiny_png())
     v = await audit.review(['第一行\n第二行'], [img])
     assert v.status == 'pass' and v.model == 'fake-vision'
     call = env.llm.calls[0]
@@ -135,7 +135,7 @@ async def test_review_scan_blocks_without_model(env, audit):
 
 
 def test_templates_match_exempt_and_audited_parts(env, tmp_path):
-    templates = env.m('templates')
+    templates = env.m('audit.templates')
     path = tmp_path / 't.json'
     path.write_text('''{"templates": [
       {"id": "T1", "segments": [{"text": "项目「"}, {"ph": "user"}, {"text": "」共运行 "}, {"ph": "number"}, {"text": " 次"}]},
@@ -143,7 +143,7 @@ def test_templates_match_exempt_and_audited_parts(env, tmp_path):
       {"id": "T3", "segments": [{"text": "备份时间："}, {"ph": "fixed", "pattern": "\\\\d{4}-\\\\d{2}-\\\\d{2}"}]},
       {"id": "T4", "segments": [{"text": "坏模板"}, {"ph": "unknown_kind"}]}
     ]}''', encoding='utf-8')
-    items = templates.load(str(path), normalize=lambda s: env.m('sanitize').sanitize_pb_text(s, '#'))
+    items = templates.load(str(path), normalize=lambda s: env.m('outbound.sanitize').sanitize_pb_text(s, '#'))
     assert [t.id for t in items] == ['T1', 'T2', 'T3'], '未知占位符类型的模板作废'
     assert templates.match('项目「我的项目」共运行 12 次', items) == ('T1', ['我的项目'])
     assert templates.match('项目「x」共运行 很多 次', items) is None, '免审占位符校验不过就不算命中'

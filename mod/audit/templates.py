@@ -1,6 +1,6 @@
 """PB 硬编码回复的模板白名单(§6.1)。
 
-正式清单是运行时文件 ``mod/whitelist_templates.json``(入库,生产环境靠 git 拉取更新);它要等 PB 回复模板的
+正式清单是运行时文件 ``mod/audit/whitelist_templates.json``(入库,生产环境靠 git 拉取更新);它要等 PB 回复模板的
 人工审阅(PLAN N17)完成后才生成,文件不存在或为空时没有任何模板,PB 的回复整条送审 —— 只会多审、不会漏审。
 
 一条 PB 回复必须**整条**匹配某个模板才算命中:固定文字逐字一致,占位符按类型处理 ——
@@ -24,7 +24,7 @@ import os
 import re
 from dataclasses import dataclass
 
-from . import framework
+from .. import framework
 
 TEMPLATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'whitelist_templates.json')
 
@@ -74,8 +74,8 @@ def load(path: str | None = None, normalize=None) -> list[Template]:
     global _templates, _loaded_from
     path = path or TEMPLATE_FILE
     if normalize is None:
-        from . import config
-        from . import sanitize
+        from .. import config
+        from ..outbound import sanitize
         prefix = config.get()['pb_prefix']
         normalize = lambda s: sanitize.sanitize_pb_text(s, prefix)    # noqa: E731
     out: list[Template] = []

@@ -6,10 +6,12 @@ import base64
 import os
 import re
 
-from ... import audit, media, paths, prompts, store
-from ... import outbox as outbox_mod
+from ... import paths, prompts, store
+from ...audit import reviewer as audit
+from ...outbound import media
+from ...outbound import outbox as outbox_mod
 
-# 内部分类名写在审核口径里(mod/audit_prompt.md 或本地覆盖的 data/audit_prompt.md),形如「- ads：广告引流。……」;
+# 内部分类名写在审核口径里(mod/audit/audit_prompt.md 或本地覆盖的 data/audit_prompt.md),形如「- ads：广告引流。……」;
 # 留档页从当前生效的那份读给管理员看
 _NAME_RE = re.compile(r'^\s*[-*]\s*([a-z_]+)\s*[:：]\s*([^。.\n]{1,16})', re.MULTILINE)
 
