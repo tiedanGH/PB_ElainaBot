@@ -15,9 +15,10 @@
 | 本仓库 | ✅ |
 | ElainaBot_v2 主框架（`core/`、`web/`、`main.py`） | ❌ 只读参考 |
 | ElainaBot_v2 的其他模块与插件（包括 `modules/onebot_adapter`） | ❌ 只读参考 |
-| PB 框架仓库（mirai-compiler-framework） | ❌ 需要改动时先说明原因并征得同意 |
-| Overflow | ❌ 只读参考 |
+| PB 框架仓库（mirai-compiler-framework） | ❌ 禁止改动，只读参考 |
+| Overflow | ❌ 禁止改动，只读参考 |
 
+- PB 框架仓库与 Overflow 一律不改动：不改代码、文档与配置，也不在其中新增或删除文件；需要它们配合的地方只在本仓库里实现，实现不了的记录下来交给用户决定。
 - `modules/onebot_adapter` 的上游仓库没有许可证，`AI聊天陪伴` 的作者也不是本仓库作者：只参考它们的设计，不复制、不 import 它们的代码。
 - 只通过公开接口使用其他模块：中央 LLM（`ai_llm`）与图床（`image_hosting`）都经 `get_app().module_manager.get(...)` 每次现取，不缓存实例。
 
@@ -43,7 +44,7 @@
 
 - 远程仓库是公开的。密钥、token、审核提示词、违规分类与关键词表、绑定数据、拦截留档、日志和其他运行数据都放在 `data/`（已加入 `.gitignore`），不提交。
 - `PLAN.md` 始终只在本地，不提交、不推送。
-- 只在用户要求时提交或推送。
+- 只在用户要求时提交；推送一律由用户手动完成，不执行 `git push`。
 
 ## 6. Git 提交规范
 
