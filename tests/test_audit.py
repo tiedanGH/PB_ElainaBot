@@ -1,11 +1,13 @@
 """出站审核:五层防御、判定解析、失败即拦截、缓存,以及模板白名单。"""
 
 import asyncio
+import importlib.util
+import json
 import os
 
 import pytest
 
-from conftest import pass_reply, reject_reply, tiny_png
+from conftest import PLUGIN_DIR, pass_reply, reject_reply, tiny_png
 
 
 @pytest.fixture
@@ -151,6 +153,84 @@ def test_templates_match_exempt_and_audited_parts(env, tmp_path):
     assert templates.match('请使用 /pb help 查看，QQ：abc', items) is None
     assert templates.match('备份时间：2026-12-01', items) == ('T3', [])
     assert templates.match('备份时间：2026-12-01 额外', items) is None
+
+
+def test_shipped_whitelist_loads_every_template(env):
+    templates = env.m('audit.templates')
+    with open(templates.TEMPLATE_FILE, encoding='utf-8') as f:
+        entries = json.load(f)['templates']
+    assert entries, '模板白名单随仓库提供'
+    assert [t.id for t in templates.templates()] == [e['id'] for e in entries], '随仓库提供的模板一条都不能作废'
+
+
+def test_shipped_whitelist_matches_pb_replies(env):
+    templates, sanitize = env.m('audit.templates'), env.m('outbound.sanitize')
+
+    def match(raw):
+        return templates.match(sanitize.sanitize_pb_text(raw, '#'))
+
+    assert match('指令不一致，操作已取消')[1] == []
+    assert match('[错误] 存储库数据读取失败：槽位 3 状态异常，请联系管理员')[1] == []
+    hit = match('[错误] 存储库数据读取失败：槽位 3 号 状态异常，请联系管理员')
+    assert hit is None or any('3 号' in v for v in hit[1]), '免审的数字校验不过时，这段内容仍要送审'
+    assert match('创建失败：名称 某个名字 已存在')[1] == ['某个名字'], '用户自定义的名称仍送审'
+    assert match('⚠️ 当前平台 qq 仅支持邮件查询：\n#bk storage 12 <密码> mail <邮箱地址>')[1] == [], \
+        '指令前缀改写成 / 后按免审校验'
+    assert match('[转发消息错误]\n生成或发送转发消息时发生错误，请联系管理员查看后台，简要错误信息：连接超时')[1] == ['连接超时']
+    assert match('一段项目运行输出') is None
+
+
+def test_templates_reload_after_file_changes(env, tmp_path):
+    templates = env.m('audit.templates')
+    path = tmp_path / 't.json'
+    path.write_text('{"templates": [{"id": "A", "segments": [{"text": "旧文案"}]}]}', encoding='utf-8')
+    templates.load(str(path), normalize=lambda s: s)
+    assert templates.match('旧文案') == ('A', [])
+    path.write_text('{"templates": [{"id": "B", "segments": [{"text": "新文案"}]}]}', encoding='utf-8')
+    st = os.stat(path)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))     # 两次写入大小相同,只能靠修改时间区分
+    assert templates.match('新文案') == ('B', []) and templates.match('旧文案') is None
+    path.unlink()
+    assert templates.match('新文案') is None and templates.templates() == [], '清单被删掉后整条送审'
+
+
+def _tool(name):
+    spec = importlib.util.spec_from_file_location(f'pb_tools_{name}', os.path.join(PLUGIN_DIR, 'tools', f'{name}.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_build_whitelist_converts_reviewed_draft(env, tmp_path):
+    tool = _tool('build_whitelist')
+    draft = {'templates': [
+        {'id': 'T0001', 'file': 'a.kt', 'line': 1,
+         'segments': [[['lit', '项目「'], ['ph', 'name'], ['lit', '」共运行 '], ['ph', 'count'], ['lit', ' 次，备份于 '], ['ph', 'label']]],
+         'placeholders': {'name': {'type': '需审核：用户自定义或含用户内容', 'validator': None},
+                          'count': {'type': '免审：数字（运行时校验为纯数字）', 'validator': r'^-?\d+(\.\d+)*$'},
+                          'label': {'type': '免审：备份时间（PB 生成）', 'validator': r'^\d{4}-\d{2}-\d{2}$'}}},
+        {'id': 'T0002', 'file': 'b.kt', 'line': 2,
+         'segments': [[['lit', '错误：'], ['ph', 'e.message']], [['lit', '错误：'], ['ph', 'ex.message']], [['ph', 'n'], ['lit', '：']]],
+         'placeholders': {'e.message': {'type': '需审核：异常信息', 'validator': None},
+                          'ex.message': {'type': '需审核：异常信息', 'validator': None},
+                          'n': {'type': '免审：数字（运行时校验为纯数字）', 'validator': r'^\d+$'}}},
+    ]}
+    out, skipped = tool.convert(draft)
+    assert [t['id'] for t in out] == ['T0001', 'T0002'], '只差在占位符表达式上的变体合并成一条'
+    assert skipped == ['T0002#3'], '固定文字里没有汉字或字母的变体不收'
+    path = tmp_path / 'w.json'
+    path.write_text(tool.dump(out), encoding='utf-8')
+    templates = env.m('audit.templates')
+    items = templates.load(str(path), normalize=lambda s: s)
+    assert templates.match('项目「甲」共运行 3 次，备份于 2026-12-01', items) == ('T0001', ['甲'])
+    assert templates.match('项目「甲」共运行 3 次，备份于 昨天', items) is None
+    assert templates.match('错误：连接超时', items) == ('T0002', ['连接超时'])
+    assert templates.match('8964：', items) is None
+
+    for bad in ({'type': '免审：没有校验规则', 'validator': None}, {'type': '不认识的分类', 'validator': r'^x$'}):
+        with pytest.raises(ValueError):
+            tool.convert({'templates': [{'id': 'T9', 'file': 'c.kt', 'line': 3, 'segments': [[['lit', '文字'], ['ph', 'v']]],
+                                         'placeholders': {'v': bad}}]})
 
 
 def test_fixed_prompts_cover_block_notices(env):

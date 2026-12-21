@@ -44,6 +44,7 @@
 
 - 远程仓库是公开的。密钥、token、敏感字样表、绑定数据、拦截留档、日志和其他运行数据都放在 `data/`（已加入 `.gitignore`），不提交。
 - 审核口径（含各违规分类的定义）入库在 `mod/audit/audit_prompt.md`，随仓库公开；`data/audit_prompt.md` 是不入库的本地覆盖，存在且非空时优先使用。
+- PB 硬编码回复的模板白名单入库在 `mod/audit/whitelist_templates.json`，随仓库公开，由 `tools/build_whitelist.py` 从审阅过的草稿生成，不手改；草稿、审阅重点与敏感字样表留在 `data/`。
 - `PLAN.md` 始终只在本地，不提交、不推送。
 - 只在用户要求时提交；推送一律由用户手动完成，不执行 `git push`。
 
@@ -149,4 +150,4 @@ Co-Authored-By: <协作模型> <noreply@anthropic.com>
 - 在线更新只在插件目录自己就是仓库根时才操作，避免 git 命令作用到 ElainaBot 框架的仓库上。
 - 目录名必须是合法的 Python 标识符：ElainaBot 的加载器按 `plugins.<目录名>.<文件名>` 注册模块。
 - PB 的 bot 在 ElainaBot 的插件机器人绑定中只绑定本插件。
-- `tools/` 下是开发用脚本（从 PB 源码提取硬编码回复模板、生成白名单审阅重点、生成项目图标 `docs/images/logo.*`），不参与插件运行；生成的草稿和审阅用的敏感字样表放在 `data/`，不提交。
+- `tools/` 下是开发用脚本（从 PB 源码提取硬编码回复模板、生成白名单审阅重点、把审阅过的草稿转成运行时白名单、生成项目图标 `docs/images/logo.*`），不参与插件运行；生成的草稿、审阅重点和审阅用的敏感字样表放在 `data/`，不提交，转换出的 `mod/audit/whitelist_templates.json` 入库。PB 的回复文案改了就重新提取、审阅、转换；插件在清单文件变化后自动重新载入，不依赖热重载。

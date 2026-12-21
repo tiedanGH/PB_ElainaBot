@@ -13,7 +13,7 @@ QQ 开放平台 ⇄ ElainaBot_v2 ⇄ 本插件（OneBot v11 正向 WebSocket 端
 ```
 
 - **入站**：只把「`/` + PB 指令名」转给 PB，开头的 `/` 换成 PB 端的指令前缀（默认 `#`）。触发者必须已绑定 QQ 号，群必须在白名单里、已绑定群号、是全量群并授权了主动消息；不满足时回固定提示。
-- **出站**：PB 发出的每一条消息先做格式转换（指令提示改回 `/`、PB 文字里的 @ 标记换成全角、@ 段转成官方 @、图片转 Markdown），再经中央 LLM 审核文字与图片，通过后才上传图床并发送；审核失败、超时或不可用一律拦截。
+- **出站**：PB 发出的每一条消息先做格式转换（指令提示改回 `/`、PB 文字里的 @ 标记换成全角、@ 段转成官方 @、图片转 Markdown），再经中央 LLM 审核文字与图片，通过后才上传图床并发送；审核失败、超时或不可用一律拦截。PB 的硬编码回复整条匹配模板白名单（随仓库提供，`mod/audit/whitelist_templates.json`）时，只把其中的项目名、用户输入与异常信息送审；数字、QQ 号、时间等免审部分必须通过格式校验，否则照常送审。
 - **被动消息池**：每条收到的消息都登记被动凭证，发送时优先被动回复，池里没有可用凭证再推主动消息。
 
 ## 部署
@@ -78,6 +78,13 @@ QQ 开放平台 ⇄ ElainaBot_v2 ⇄ 本插件（OneBot v11 正向 WebSocket 端
   ```
 
   测试只用临时沙箱与本地裸仓库，不连接官方接口与外部网络。
+- 模板白名单：PB 的回复文案变化后重新提取草稿、生成审阅重点（需要本地的敏感字样表），审阅后转成运行时清单。草稿、审阅重点与字样表放在 `data/`，不入库；`mod/audit/whitelist_templates.json` 入库，插件发现它变化后自动重新载入。
+
+  ```bash
+  python -I tools/extract_pb_templates.py <PB 仓库>/src/main/kotlin/site/tiedan data/whitelist_draft.md data/whitelist_draft.json
+  python -I tools/review_whitelist.py data/whitelist_draft.json data/review_words.txt data/whitelist_review.md
+  python -I tools/build_whitelist.py data/whitelist_draft.json
+  ```
 - 同步到本地测试环境（只同步已提交的文件，有未提交改动时拒绝运行）：
 
   ```bash

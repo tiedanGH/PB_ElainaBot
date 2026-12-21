@@ -30,7 +30,7 @@
       ['审核口径', au.prompt_ok ? badge(au.prompt_override ? '使用本地覆盖' : '使用仓库版本', 'ok')
                                   + ` <span class="mono">${esc(au.prompt_file)}</span>` : badge('缺失，全部拦截', 'err')],
       ['中央 LLM', au.llm_available ? badge('可用', 'ok') : (au.llm_loaded ? badge('不可用', 'err') : badge('未加载', 'err'))],
-      ['模板白名单', fmtNum(au.templates || 0) + ' 条' + (au.templates ? '' : '（未生成，PB 回复整条送审）')],
+      ['模板白名单', fmtNum(au.templates || 0) + ' 条' + (au.templates ? '' : '（清单缺失或读取失败，PB 回复整条送审）')],
       ['判定缓存', fmtNum(au.cache_size || 0) + ' 条'],
       ['OneBot 端点', ep.running ? badge('运行中', 'ok') + ` <span class="mono">${esc(ep.host)}:${esc(ep.port)}</span>`
                                  : badge(ep.error ? '启动失败：' + ep.error : '未运行', 'err')],
