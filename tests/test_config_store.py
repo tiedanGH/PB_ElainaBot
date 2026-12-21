@@ -125,3 +125,13 @@ def test_binding_from_private_seen_user_sets_c2c(env):
     store.bind_user(APPID, 'C2CONLY', '10002')
     row = store.user_by_qq(APPID, '10002')
     assert (row['c2c_openid'], row['member_openid'], row['union_openid']) == ('C2CONLY', '', 'UNION2')
+
+
+def test_local_image_dirs_must_be_absolute(env):
+    config = env.m('config')
+    ok, errors, _ = config.save({'local_image_dirs': 'relative/dir'})
+    assert not ok and 'local_image_dirs' in errors
+    ok, _, new = config.save({'local_image_dirs': '/srv/mcl/lfs\n/srv/mcl/lfs\n\n/opt/images'})
+    assert ok and new['local_image_dirs'] == ['/srv/mcl/lfs', '/opt/images']
+    with open(os.path.join(env.m('paths').DATA_DIR, 'config.yaml'), encoding='utf-8') as f:
+        assert yaml.safe_load(f)['local_image_dirs'] == ['/srv/mcl/lfs', '/opt/images']

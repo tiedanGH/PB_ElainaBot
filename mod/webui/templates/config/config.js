@@ -9,6 +9,7 @@
     ['audit_provider_id', 'audit_model'],
     ['audit_timeout', 'audit_concurrency'],
     ['image_max_mb', 'image_total_mb'],
+    ['local_image_dirs'],
   ];
 
   function fieldInput(f, value) {
@@ -23,6 +24,8 @@
         const text = (value || []).map(g => labels[g] ? `${g}  # ${labels[g]}` : g).join('\n');
         return `<textarea id="${id}" spellcheck="false" placeholder="每行一个 group_openid，# 之后可写备注">${esc(text)}</textarea>`;
       }
+      case 'paths':
+        return `<textarea id="${id}" spellcheck="false" placeholder="每行一个绝对路径">${esc((value || []).join('\n'))}</textarea>`;
       case 'secret':
         return `<input type="text" id="${id}" value="${esc(value)}" autocomplete="off" spellcheck="false">`;
       default: {

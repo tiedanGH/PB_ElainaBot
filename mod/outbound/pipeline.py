@@ -95,8 +95,19 @@ def _at_text(target: Target, qq: str) -> tuple[str, bool]:
     return f'@{name} ', False
 
 
-async def compose(target: Target, message) -> Outgoing | str | None:
-    """PB 的一条消息 → Outgoing;整条要换成固定提示时返回提示文字;没有可发内容返回 None。"""
+class Notice(str):
+    """整条消息换成的固定提示;reason 是换掉的原因,只进日志与出站记录,不发给用户。"""
+    reason: str = ''
+
+
+def _notice(text: str, reason: str = '') -> Notice:
+    n = Notice(text)
+    n.reason = reason
+    return n
+
+
+async def compose(target: Target, message) -> Outgoing | Notice | None:
+    """PB 的一条消息 → Outgoing;整条要换成固定提示时返回 Notice;没有可发内容返回 None。"""
     prefix = config.get()['pb_prefix']
     parts: list[str] = []
     pb_parts: list[str] = []
@@ -117,27 +128,28 @@ async def compose(target: Target, message) -> Outgoing | str | None:
             has_at = has_at or real
             parts.append(text)
         elif kind == 'image':
+            src = str(data.get('file') or data.get('url') or '')
             try:
-                raw_images.append(await media.load(str(data.get('file') or data.get('url') or '')))
-            except media.ImageError:
-                return prompts.IMAGE_FAILED
+                raw_images.append(await media.load(src, config.get()['local_image_dirs']))
+            except media.ImageError as e:
+                return _notice(prompts.IMAGE_FAILED, f'{e}（来源：{media.describe(src)}）')
             parts.append(_IMG_TOKEN.format(len(raw_images) - 1))
         elif kind in ('record', 'video'):
-            return prompts.MEDIA_UNSUPPORTED
+            return _notice(prompts.MEDIA_UNSUPPORTED, f'{kind} 段')
         elif kind in ('forward', 'node'):
-            return prompts.FORWARD_UNSUPPORTED
+            return _notice(prompts.FORWARD_UNSUPPORTED, f'{kind} 段')
         # reply(引用只作显示,凭证由消息池提供)、face、markdown、json 等其余类型不发送
     images = []
     for data in raw_images:
         try:
             images.append(media.prepare(data))
         except media.ImageError as e:
-            return prompts.GIF_UNSUPPORTED if e.kind == 'gif' else prompts.IMAGE_FAILED
+            return _notice(prompts.GIF_UNSUPPORTED if e.kind == 'gif' else prompts.IMAGE_FAILED, str(e))
     cfg = config.get()
     try:
         images = media.fit_total(images, int(cfg['image_max_mb']) * 1024 * 1024, int(cfg['image_total_mb']) * 1024 * 1024)
     except media.ImageError as e:
-        return prompts.IMAGE_TOO_LARGE if e.kind == 'too_large' else prompts.IMAGE_FAILED
+        return _notice(prompts.IMAGE_TOO_LARGE if e.kind == 'too_large' else prompts.IMAGE_FAILED, str(e))
     text = ''.join(parts)
     if not _IMG_TOKEN_RE.sub('', text).strip() and not images:
         return None
@@ -263,10 +275,11 @@ async def _send(target: Target, content: str, markdown: bool) -> tuple[bool, str
     return False, '', '被动凭证连续失效'
 
 
-async def deliver(target: Target, out: Outgoing, verdict: audit.Verdict, *, int_id: int | None = None) -> dict:
-    """审核通过的内容(或本插件的固定提示)发往目标;预演模式只记录。"""
+async def deliver(target: Target, out: Outgoing, verdict: audit.Verdict, *, int_id: int | None = None,
+                  note: str = '') -> dict:
+    """审核通过的内容(或本插件的固定提示)发往目标;预演模式只记录。note 写进出站记录(面板可见)。"""
     cfg = config.get()
-    entry = {'appid': target.appid, 'target': f'{target.scope}:{target.openid}',
+    entry = {'appid': target.appid, 'target': f'{target.scope}:{target.openid}', 'note': note,
              'target_label': f'{"群" if target.scope == "group" else "私聊"} {target.label or target.number}',
              'kind': 'notice' if out.fixed else out.kind, 'origin': out.origin,
              'audit': {'whitelist': '免审', 'cache': '通过（缓存）', 'model': '通过', 'empty': '无需审核'}.get(verdict.source, '通过'),
@@ -326,8 +339,12 @@ async def process(target: Target, message, *, int_id: int | None = None, ctx: di
         if composed is None:
             return None
         if isinstance(composed, str):
-            out = Outgoing('text', composed, [], composed, fixed=True, origin='plugin')
-            return await deliver(target, out, audit.Verdict('pass', source='whitelist'), int_id=int_id)
+            reason = getattr(composed, 'reason', '')
+            if reason:
+                framework.log.warning(f'[出站] 发往 {target.scope}:{target.number or target.openid} 的消息换成提示'
+                                      f'「{composed}」：{reason}')
+            out = Outgoing('text', str(composed), [], str(composed), fixed=True, origin='plugin')
+            return await deliver(target, out, audit.Verdict('pass', source='whitelist'), int_id=int_id, note=reason)
         composed.command = ctx.get('command', '')
         verdict = await review(composed)
         if verdict.status == 'pass':

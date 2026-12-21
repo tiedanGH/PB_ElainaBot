@@ -22,7 +22,7 @@ from . import framework, paths
 class Field:
     key: str
     default: object
-    kind: str        # bool / prefix / lines / int / secret / str
+    kind: str        # bool / prefix / lines / paths / int / secret / str
     label: str
     help: str = ''
     min: int = 0
@@ -48,6 +48,9 @@ FIELDS: tuple[Field, ...] = (
     Field('audit_concurrency', 2, 'int', '审核并发上限', '同时进行的审核请求数', 1, 16),
     Field('image_max_mb', 10, 'int', '单张图片上限（MB）', '超过先压缩再送审，压缩后仍超限则整条拦截', 1, 20),
     Field('image_total_mb', 15, 'int', '单条消息图片合计上限（MB）', '一次审核请求里全部图片的合计大小', 1, 50),
+    Field('local_image_dirs', [], 'paths', '本地图片目录',
+          'Overflow 装了 LocalFileService 时图片以 file:/// 本地路径传来：它的默认临时目录与 PB 的 cache、images 目录自动允许读取；'
+          '其他目录（如改过的 LocalFileService 临时目录）每行填一个绝对路径'),
 )
 FIELD_MAP = {f.key: f for f in FIELDS}
 
@@ -117,6 +120,20 @@ def _parse(f: Field, value):
         if not _STR_RE.match(text):
             return f.default, '只能是不含空格的字母、数字与符号，最长 200 个字符'
         return text, ''
+    if f.kind == 'paths':
+        dirs, bad = [], []
+        items = value if isinstance(value, (list, tuple)) else re.split(r'[\r\n]+', str(value or ''))
+        for item in items:
+            path = str(item).strip()
+            if not path:
+                continue
+            if not os.path.isabs(path) or len(path) > 500:
+                bad.append(path[:60])
+            elif path not in dirs:
+                dirs.append(path)
+        if bad:
+            return dirs, '必须是绝对路径：' + '、'.join(bad)
+        return dirs, ''
     if f.kind == 'lines':
         ids, bad = [], []
         for token in split_lines(value):
@@ -160,7 +177,7 @@ def render(clean: dict) -> str:
     for f in FIELDS:
         value = clean.get(f.key, f.default)
         lines.append(f'# {f.label}：{f.help}' if f.help else f'# {f.label}')
-        if f.kind == 'lines':
+        if f.kind in ('lines', 'paths'):
             if value:
                 lines.append(f'{f.key}:')
                 lines.extend(f'  - {_scalar(v)}' for v in value)

@@ -1,4 +1,9 @@
-"""图片处理:解码 PB 的图片、按文件头识别格式、读尺寸、超限压缩,以及带 SSRF 防护的下载。
+"""图片处理:取得 PB 的图片、按文件头识别格式、读尺寸、超限压缩。
+
+图片有三种来源:``base64://``(Overflow 默认)、``http(s)://``(带 SSRF 防护的下载)、``file:///``(Overflow 装了
+LocalFileService 等本地文件服务时,图片先存成本机文件再传路径;PB 与 ElainaBot 同机部署,所以能直接读)。
+本地文件只读允许的目录:LocalFileService 的默认临时目录、PB 自己的 cache/ 与 images/(按目录名识别,与 Mirai Console
+装在哪里无关),以及配置里额外填写的目录;其他路径一律拒绝 —— PB 的用户程序能让 PB 上传本机任意图片文件。
 
 送审的图片与发出去的图片必须是同一份字节:这里产出的 ``Image`` 既用于审核(data URL),审核通过后也原样上传图床。
 GIF 动图按约定暂不支持(只审第一帧就能把违规内容藏在后面的帧里),单帧 GIF 转成 PNG 照常处理。
@@ -11,9 +16,12 @@ import base64
 import hashlib
 import io
 import ipaddress
+import os
 import socket
 from dataclasses import dataclass, field
+from pathlib import PurePath
 from urllib.parse import urljoin, urlsplit
+from urllib.request import url2pathname
 
 from PIL import Image as PILImage
 
@@ -29,6 +37,13 @@ EXT = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp'
 _DOWNLOAD_TIMEOUT = 15.0
 _DOWNLOAD_MAX = 30 * 1024 * 1024
 _MAX_REDIRECTS = 3
+
+# 默认允许读取的本地目录(按路径末尾的目录名识别):LocalFileService 的默认临时目录,PB 的临时文件与保存的图片
+TRUSTED_DIR_TAILS: tuple[tuple[str, ...], ...] = (
+    ('data', 'top.mrxiaom.overflow-local-file-service'),
+    ('data', 'site.tiedan.mirai-compiler-framework', 'cache'),
+    ('data', 'site.tiedan.mirai-compiler-framework', 'images'),
+)
 
 
 class ImageError(Exception):
@@ -200,8 +215,69 @@ async def download(url: str) -> bytes:
     raise ImageError('failed', '图片地址重定向次数过多')
 
 
-async def load(file: str) -> bytes:
-    """OneBot image 段的 file / url:支持 base64:// 与 http(s)://;本地文件一律不读。"""
+def local_path(url: str) -> str:
+    """file:/// 链接 → 本机路径(LocalFileService 的路径不做百分号编码,也兼容编码过的)。"""
+    parts = urlsplit(url)
+    if parts.netloc not in ('', 'localhost'):
+        raise ImageError('failed', '不读取其他主机上的 file 链接')
+    return url2pathname(parts.path)
+
+
+def _under_tail(parts: tuple[str, ...], tail: tuple[str, ...]) -> bool:
+    n = len(tail)
+    # 目录名序列必须出现在文件所在的目录链里,文件名本身不算
+    return any(tuple(parts[i:i + n]) == tail for i in range(len(parts) - n))
+
+
+def local_allowed(path: str, extra_dirs=()) -> bool:
+    """解析符号链接与 .. 之后,文件必须位于允许的目录之内。"""
+    real = os.path.realpath(path)
+    parts = PurePath(real).parts
+    if any(_under_tail(parts, tail) for tail in TRUSTED_DIR_TAILS):
+        return True
+    for d in extra_dirs or ():
+        root = os.path.realpath(d)
+        try:
+            if real != root and os.path.commonpath([real, root]) == root:
+                return True
+        except ValueError:          # Windows 上不同盘符
+            continue
+    return False
+
+
+def _read_file(path: str) -> bytes:
+    with open(path, 'rb') as f:
+        return f.read(_DOWNLOAD_MAX + 1)
+
+
+async def read_local(url: str, extra_dirs=()) -> bytes:
+    path = local_path(url)
+    if not local_allowed(path, extra_dirs):
+        raise ImageError('failed', f'本地图片不在允许读取的目录里：{path}')
+    real = os.path.realpath(path)
+    if not os.path.isfile(real):
+        raise ImageError('failed', f'本地图片文件不存在（PB 上传后会删除临时文件，见 README 的 LocalFileService 说明）：{path}')
+    data = await asyncio.to_thread(_read_file, real)
+    if len(data) > _DOWNLOAD_MAX:
+        raise ImageError('failed', '本地图片太大')
+    return data
+
+
+def describe(file: str) -> str:
+    """图片来源的简短说明(日志与出站记录用,不含图片内容)。"""
+    file = (file or '').strip()
+    if file.startswith('base64://'):
+        return f'base64（约 {len(file) * 3 // 4 // 1024} KB）'
+    if file.startswith(('http://', 'https://')):
+        parts = urlsplit(file)
+        return f'{parts.scheme}://{parts.hostname or ""}/…'
+    if file.startswith('file:'):
+        return file[:300]
+    return f'未知来源（{file[:40]}）' if file else '空的图片来源'
+
+
+async def load(file: str, local_dirs=()) -> bytes:
+    """OneBot image 段的 file / url:支持 base64://、http(s):// 与允许目录里的 file:///。"""
     file = (file or '').strip()
     if file.startswith('base64://'):
         try:
@@ -210,4 +286,6 @@ async def load(file: str) -> bytes:
             raise ImageError('failed', 'base64 图片解码失败') from e
     if file.startswith(('http://', 'https://')):
         return await download(file)
+    if file.startswith('file:'):
+        return await read_local(file, local_dirs)
     raise ImageError('failed', '不支持的图片来源')

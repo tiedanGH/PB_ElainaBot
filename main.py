@@ -16,7 +16,7 @@ __plugin_meta__ = {
     'name': 'PB 官方机器人桥接',
     'author': '铁蛋',
     'description': '把 PB 框架经 Overflow 桥接到 QQ 官方机器人：绑定与准入、指令转发、出站全量审核、被动消息池与 Web 面板',
-    'version': '0.1.2',
+    'version': '0.1.3',
     'github': 'https://github.com/tiedanGH/PB_ElainaBot',
 }
 

@@ -160,3 +160,19 @@ async def test_resolve_targets(env, ob):
     t, _ = ob.resolve_user(APPID, '10002')
     assert (t.scope, t.openid) == ('private', 'USEROPENID000002')
     assert ob.resolve_user(APPID, '10003')[0] is None
+
+
+async def test_local_file_images_from_local_file_service(env, ob, target, tmp_path):
+    png = tiny_png()
+    path = tmp_path / 'mcl' / 'data' / 'top.mrxiaom.overflow-local-file-service' / 'u.png'
+    path.parent.mkdir(parents=True)
+    path.write_bytes(png)
+    out = await ob.compose(target, [{'type': 'image', 'data': {'file': 'file:///' + str(path).lstrip('/')}}])
+    assert out.kind == 'markdown' and len(out.images) == 1
+
+
+async def test_image_failure_reason_goes_to_log_and_outbox(env, ob, target, tmp_path, caplog):
+    entry = await ob.process(target, [{'type': 'image', 'data': {'file': 'file:///' + str(tmp_path / 'x.png').lstrip('/')}}])
+    assert entry['content'] == env.m('prompts').IMAGE_FAILED and entry['origin'] == 'plugin'
+    assert '不在允许读取的目录' in entry['note'] and 'file:///' in entry['note']
+    assert any('不在允许读取的目录' in r.getMessage() for r in caplog.records)

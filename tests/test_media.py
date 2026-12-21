@@ -79,3 +79,61 @@ def test_markdown_image_syntax(env):
     media = env.m('outbound.media')
     img = media.prepare(tiny_png(size=(20, 10)))
     assert media.markdown_image('https://img/x.png', img) == '![#20px #10px](https://img/x.png)'
+
+
+def _file_url(path) -> str:
+    return 'file:///' + str(path).replace('\\', '/').lstrip('/')
+
+
+def _put(path, data: bytes):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+async def test_load_reads_local_files_from_trusted_dirs(env, tmp_path):
+    media = env.m('outbound.media')
+    png = tiny_png()
+    lfs = _put(tmp_path / 'mcl' / 'data' / 'top.mrxiaom.overflow-local-file-service' / 'a.png', png)
+    cache = _put(tmp_path / 'mcl' / 'data' / 'site.tiedan.mirai-compiler-framework' / 'cache' / 'markdown_1.png', png)
+    assert await media.load(_file_url(lfs)) == png
+    assert await media.load(_file_url(cache)) == png
+    dotted = str(tmp_path / 'mcl') + '/./data/top.mrxiaom.overflow-local-file-service/a.png'
+    assert await media.load(_file_url(dotted)) == png, 'LocalFileService 的路径里带 /./ 也能读'
+
+
+async def test_load_rejects_local_files_elsewhere(env, tmp_path):
+    media = env.m('outbound.media')
+    outside = _put(tmp_path / 'other' / 'b.png', tiny_png())
+    with pytest.raises(media.ImageError) as e:
+        await media.load(_file_url(outside))
+    assert '不在允许读取的目录' in str(e.value)
+    assert await media.load(_file_url(outside), [str(tmp_path / 'other')]) == outside.read_bytes(), '配置里的目录允许读取'
+    missing = tmp_path / 'mcl' / 'data' / 'top.mrxiaom.overflow-local-file-service' / 'gone.png'
+    with pytest.raises(media.ImageError) as e:
+        await media.load(_file_url(missing))
+    assert '不存在' in str(e.value)
+    with pytest.raises(media.ImageError):
+        await media.load('file://otherhost/x.png')
+
+
+async def test_symlink_cannot_escape_trusted_dir(env, tmp_path):
+    media = env.m('outbound.media')
+    secret = _put(tmp_path / 'secret.png', tiny_png())
+    link = tmp_path / 'mcl' / 'data' / 'top.mrxiaom.overflow-local-file-service' / 'link.png'
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(secret, link)
+    except (OSError, NotImplementedError):
+        pytest.skip('不支持符号链接')
+    with pytest.raises(media.ImageError) as e:
+        await media.load(_file_url(link))
+    assert '不在允许读取的目录' in str(e.value)
+
+
+def test_describe_sources(env):
+    media = env.m('outbound.media')
+    assert media.describe('base64://' + 'A' * 4096).startswith('base64（约 3 KB')
+    assert media.describe('https://img.example.com/a/b.png?x=1') == 'https://img.example.com/…'
+    assert media.describe('file:///data/x.png') == 'file:///data/x.png'
+    assert media.describe('') == '空的图片来源'
