@@ -46,7 +46,7 @@
 - 审核口径（含各违规分类的定义）入库在 `mod/audit/audit_prompt.md`，随仓库公开；`data/audit_prompt.md` 是不入库的本地覆盖，存在且非空时优先使用。
 - PB 硬编码回复的模板白名单入库在 `mod/audit/whitelist_templates.json`，随仓库公开，由 `tools/build_whitelist.py` 从审阅过的草稿生成，不手改；草稿、审阅重点与敏感字样表留在 `data/`。
 - `PLAN.md` 始终只在本地，不提交、不推送。
-- 只在用户要求时提交；推送一律由用户手动完成，不执行 `git push`。
+- 修改完成后按 §6 的规范直接提交，不必再询问；推送一律由用户手动完成，不执行 `git push`，也不主动提议推送。
 
 ## 6. Git 提交规范
 
