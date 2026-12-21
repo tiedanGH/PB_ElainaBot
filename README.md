@@ -42,7 +42,7 @@ QQ 开放平台 ⇄ ElainaBot_v2 ⇄ 本插件（OneBot v11 正向 WebSocket 端
 4. PB 的快捷前缀不能是 `#`，也不能是 `#` 加字母或汉字（默认的 `##` 不冲突）；`enable_censor` 保持关闭；PB 的长输出会转成合并转发，目前只会得到「暂不支持」的提示。
 5. Overflow 装了 [LocalFileService](https://github.com/MrXiaoM/LocalFileService) 时，图片以 `file:///` 本地路径传给本插件（PB 与 ElainaBot 同机，直接读文件）：
    - 本插件只读允许的目录：LocalFileService 的默认临时目录（`data/top.mrxiaom.overflow-local-file-service`）、PB 的 `cache/` 与 `images/` 目录自动允许；改过 LocalFileService `tempFolder` 的，在配置页「本地图片目录」里加上它的绝对路径。
-   - **在 LocalFileService 的配置 `config/top.mrxiaom.overflow-local-file-service/config.yml` 里，给 `useFileBlacklist` 加上 `site.tiedan.mirai-compiler-framework/cache`**（或者把 `useFileIfAvailable` 设为 `false`），然后执行 `/lfs reload`。PB 从 v2.0.0 起把 Markdown、LaTeX 渲染图和下载的图片存成每次不同名的临时文件，上传后立即删除；LocalFileService 默认直接引用原文件路径（黑名单默认只有 `temp`），轮到本插件读取时文件已经不在了；加进黑名单后，它会先把文件复制到自己的临时目录。
+   - **把 LocalFileService 配置（`config/top.mrxiaom.overflow-local-file-service/config.yml`）里的 `useFileIfAvailable` 设为 `false`**，然后执行 `/lfs reload`。PB 从 v2.0.0 起把 Markdown、LaTeX 渲染图和下载的图片存成每次不同名的临时文件，上传后立即删除；LocalFileService 默认直接引用原文件路径（黑名单默认只有 `temp`），轮到本插件读取时文件已经不在了。设为 `false` 后，它在 PB 上传图片时就把内容复制到自己的临时目录（按 `cleanDate` 保留，默认 7 天），不受 PB 删除原文件的影响。只想让 PB 的图片走复制的，也可以保留默认值，改为给 `useFileBlacklist` 加上 `site.tiedan.mirai-compiler-framework`。
    - 图片读取失败时，原因会写进日志与面板「出站记录」的备注。
 
 ### 3. 绑定与上线
