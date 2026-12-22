@@ -1,12 +1,14 @@
-"""「概览」标签:发送模式、服务机器人与 Overflow 连接、审核状态、被动消息池与今日统计。"""
+"""「概览」标签:发送模式、服务机器人与 Overflow 连接、审核状态、长图字体、被动消息池与今日统计。"""
 
 from __future__ import annotations
+
+import asyncio
 
 from ... import config, framework, store
 from ...audit import reviewer as audit
 from ...audit import templates
 from ...onebot import server as onebot
-from ...outbound import pool
+from ...outbound import longimg, pool
 
 
 def _pool_label(key: str) -> str:
@@ -23,7 +25,7 @@ def _pool_label(key: str) -> str:
     return ('群 ' if kind == 'g' else '私聊 ') + oid[:12]
 
 
-def data(query: dict | None = None) -> dict:
+async def data(query: dict | None = None) -> dict:
     cfg = config.get()
     ob = onebot.status()
     conns = ob.get('connections', {})
@@ -49,10 +51,14 @@ def data(query: dict | None = None) -> dict:
         warnings.append('缺少审核口径（mod/audit/audit_prompt.md 与 data/audit_prompt.md 都缺失或为空）：PB 的输出将全部拦截')
     if not st['llm_available']:
         warnings.append('中央 LLM 不可用：PB 的输出将全部拦截并回复「审核暂不可用」')
+    await asyncio.to_thread(longimg.load_fonts)
+    fonts = longimg.font_status()
+    if not fonts['name']:
+        warnings.append('系统里没有可用的中文字体：转发消息（含 PB 的长文本输出）无法转成图片发送，请安装 fonts-noto-cjk 等中文字体')
     pools = [dict(p, label=_pool_label(p['key'])) for p in pool.snapshot()]
     return {
         'version': framework.plugin_version(), 'dry_run': cfg['dry_run'], 'pb_prefix': cfg['pb_prefix'],
         'bots': bots, 'endpoint': {k: v for k, v in ob.items() if k != 'connections'},
-        'audit': dict(st, templates=len(templates.templates())), 'pool': pools,
+        'audit': dict(st, templates=len(templates.templates())), 'fonts': fonts, 'pool': pools,
         'today': {'audit': audit_today, 'active': active}, 'warnings': warnings,
     }

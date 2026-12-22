@@ -6,7 +6,8 @@ LocalFileService 等本地文件服务时,图片先存成本机文件再传路�
 装在哪里无关),以及配置里额外填写的目录;其他路径一律拒绝 —— PB 的用户程序能让 PB 上传本机任意图片文件。
 
 送审的图片与发出去的图片必须是同一份字节:这里产出的 ``Image`` 既用于审核(data URL),审核通过后也原样上传图床。
-GIF 动图按约定暂不支持(只审第一帧就能把违规内容藏在后面的帧里),单帧 GIF 转成 PNG 照常处理。
+动图(GIF、WebP、APNG)按约定暂不支持(只审第一帧就能把违规内容藏在后面的帧里),单帧 GIF 转成 PNG 照常处理。
+转发消息排成长图时只用得到静态画面,动图取第一帧(``still``)。
 """
 
 from __future__ import annotations
@@ -37,6 +38,8 @@ EXT = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp'
 _DOWNLOAD_TIMEOUT = 15.0
 _DOWNLOAD_MAX = 30 * 1024 * 1024
 _MAX_REDIRECTS = 3
+_MAX_PIXELS = 40_000_000        # 排进长图的单张图片最多的像素数,避免几张超大图占满内存
+_PLAIN_MODES = ('1', 'L', 'P', 'RGB', 'CMYK')
 
 # 默认允许读取的本地目录(按路径末尾的目录名识别):LocalFileService 的默认临时目录,PB 的临时文件与保存的图片
 TRUSTED_DIR_TAILS: tuple[tuple[str, ...], ...] = (
@@ -97,22 +100,57 @@ def _open(data: bytes) -> PILImage.Image:
         raise ImageError('failed', f'无法解码图片：{type(e).__name__}') from e
 
 
+def _animated(img: PILImage.Image, mime: str) -> bool:
+    """GIF、WebP 与 PNG 都可能是动图;多帧的 JPEG 是相机附带的预览图,不算。"""
+    return mime in ('image/gif', 'image/webp', 'image/png') and (getattr(img, 'n_frames', 1) or 1) > 1
+
+
 def prepare(data: bytes) -> Image:
     """识别格式、拒绝动图、单帧 GIF 与 BMP 转 PNG,读出尺寸。"""
     mime = sniff(data)
     if not mime:
         raise ImageError('failed', '不是支持的图片格式')
     img = _open(data)
-    frames = getattr(img, 'n_frames', 1) or 1
-    if mime == 'image/gif' and frames > 1:
-        raise ImageError('gif', '动图尚未支持')
-    if frames > 1 and mime == 'image/webp':
+    if _animated(img, mime):
         raise ImageError('gif', '动图尚未支持')
     if mime in ('image/gif', 'image/bmp'):
         out = io.BytesIO()
         img.convert('RGBA' if 'A' in img.getbands() or img.mode == 'P' else 'RGB').save(out, 'PNG', optimize=True)
         data, mime = out.getvalue(), 'image/png'
     return Image(data, mime, img.width, img.height)
+
+
+def still(data: bytes) -> tuple[Image, bool]:
+    """排进长图用的静态图:动图取第一帧,透明部分铺成白底,其余保持原样;返回 (图片, 是否动图)。
+
+    透明图在不同底色上看到的内容不一样,所以先铺好底色,让送审的与画到图上的是同一个画面。
+    """
+    mime = sniff(data)
+    if not mime:
+        raise ImageError('failed', '不是支持的图片格式')
+    try:
+        img = PILImage.open(io.BytesIO(data))
+        if img.width * img.height > _MAX_PIXELS:
+            raise ImageError('too_large', f'图片尺寸过大：{img.width}×{img.height}')
+        animated = _animated(img, mime)
+        img.seek(0)
+        img.load()
+        clear = 'A' in img.getbands() or 'transparency' in img.info
+        if not (animated or clear or mime in ('image/gif', 'image/bmp')) and img.mode in _PLAIN_MODES:
+            return Image(data, mime, img.width, img.height), False
+        if clear:
+            layer = img.convert('RGBA')
+            flat = PILImage.new('RGB', img.size, 'white')
+            flat.paste(layer, mask=layer.getchannel('A'))
+        else:
+            flat = img.convert('RGB')
+        out = io.BytesIO()
+        flat.save(out, 'PNG')
+    except ImageError:
+        raise
+    except Exception as e:
+        raise ImageError('failed', f'无法解码图片：{type(e).__name__}') from e
+    return Image(out.getvalue(), 'image/png', img.width, img.height), animated
 
 
 def _encode(img: PILImage.Image, keep_alpha: bool, quality: int) -> tuple[bytes, str]:

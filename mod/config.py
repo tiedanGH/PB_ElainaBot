@@ -51,6 +51,10 @@ FIELDS: tuple[Field, ...] = (
     Field('local_image_dirs', [], 'paths', '本地图片目录',
           'Overflow 装了 LocalFileService 时图片以 file:/// 本地路径传来：它的默认临时目录与 PB 的 cache、images 目录自动允许读取；'
           '其他目录（如改过的 LocalFileService 临时目录）每行填一个绝对路径'),
+    Field('forward_single_height', 12000, 'int', '单条转发的图片高度上限（像素）',
+          '转发消息里只有一条时排成一张长图，超过这个高度才分成多张', 2000, 20000),
+    Field('forward_page_height', 8000, 'int', '多条转发的图片高度上限（像素）', '转发消息里有多条时每张图片的最大高度', 2000, 20000),
+    Field('forward_max_images', 6, 'int', '转发图片张数上限', '一条转发消息最多排成几张图片，放不下的内容不显示并在末尾注明', 1, 10),
 )
 FIELD_MAP = {f.key: f for f in FIELDS}
 

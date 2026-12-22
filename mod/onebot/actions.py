@@ -4,7 +4,7 @@
     (Overflow 每次发群消息前都看 bot 自己的禁言时间,成员表里没有 bot 就会每次都来查)
   · 发消息类:先分配整数 message_id 立即应答(Overflow 同一时间只允许一个请求在途、10 秒超时),
     转换、审核与发送放到后台按目标串行处理;目标群未启用服务、目标 QQ 未绑定时直接应答失败
-  · 转发消息暂不支持:向目标发「不支持」提示,并应答失败
+  · 合并转发也按发消息处理,后台转成长图再发(outbound/forward.py)
   · 应答里的 echo 原样带回(Overflow 的 echo 从 0 开始计数,不能按真假判断);数字字段一律给数字,布尔字段给真布尔,
     类型不对会让 Overflow 的启动序列失败并关掉 Mirai Console
 """
@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import time
 
-from .. import framework, prompts, state, store
+from .. import framework, state, store
 from ..outbound import pipeline as outbound
 from . import msgcache
 
@@ -195,13 +195,18 @@ def _trigger(target_key: str) -> dict:
     return info if time.time() - info.get('ts', 0) <= _TRIGGER_TTL else {}
 
 
-async def _accept_send(conn, target, message) -> dict:
+def _remember(conn, target, message) -> int:
+    """登记 PB 发出的一条消息,供之后的 get_msg 取回;返回分配的整数 ID。"""
     rec = {'message_type': target.scope, 'sub_type': 'normal' if target.scope == 'group' else 'friend',
            'user_id': conn.self_id, 'message': _slim(message), 'raw_message': '',
            'sender': {'user_id': conn.self_id, 'nickname': framework.bot_name(conn.appid)}}
     if target.scope == 'group':
         rec['group_id'] = _int(target.number)
-    mid = msgcache.put(rec, appid=conn.appid)
+    return msgcache.put(rec, appid=conn.appid)
+
+
+async def _accept_send(conn, target, message) -> dict:
+    mid = _remember(conn, target, message)
     conn.spawn(outbound.process(target, message, int_id=mid, ctx=_trigger(target.key)))
     return ok({'message_id': mid})
 
@@ -234,21 +239,24 @@ async def send_msg(conn, params):
     return await send_private_msg(conn, params)
 
 
-async def _forward(conn, target, reason):
+async def _accept_forward(conn, target, reason, params) -> dict:
     if target is None:
         return failed(1403, f'不能发往该目标：{reason}')
-    conn.spawn(outbound.send_notice(target, prompts.FORWARD_UNSUPPORTED))
-    return failed(1404, '官方机器人暂不支持合并转发消息')
+    if not isinstance(params.get('messages'), list) or not params['messages']:
+        return failed(1400, '转发消息没有内容')
+    mid = _remember(conn, target, '[转发消息]')
+    conn.spawn(outbound.process_forward(target, params, int_id=mid, ctx=_trigger(target.key)))
+    return ok({'message_id': mid})
 
 
 async def send_group_forward_msg(conn, params):
     target, reason = await _group_target(conn, params.get('group_id'))
-    return await _forward(conn, target, reason)
+    return await _accept_forward(conn, target, reason, params)
 
 
 async def send_private_forward_msg(conn, params):
     target, reason = outbound.resolve_user(conn.appid, _int(params.get('user_id')))
-    return await _forward(conn, target, reason)
+    return await _accept_forward(conn, target, reason, params)
 
 
 async def can_send_image(conn, params):

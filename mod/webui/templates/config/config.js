@@ -10,6 +10,7 @@
     ['audit_timeout', 'audit_concurrency'],
     ['image_max_mb', 'image_total_mb'],
     ['local_image_dirs'],
+    ['forward_single_height', 'forward_page_height', 'forward_max_images'],
   ];
 
   function fieldInput(f, value) {

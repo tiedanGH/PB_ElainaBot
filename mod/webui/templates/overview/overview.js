@@ -25,13 +25,15 @@
           + `<td>${b.connected ? badge('已连接', 'ok') + ` <span class="hint">${esc(fmtTime(b.connected_at))}</span>` : badge('未连接', 'warn')}</td>`
           + `<td class="mono">${esc(b.url)}</td></tr>`).join('')
       : '<tr><td class="empty">本插件还没有绑定机器人：在框架「插件管理 → 机器人绑定」里把本插件绑定到 PB 专用的机器人</td></tr>';
-    const au = d.audit || {}, ep = d.endpoint || {};
+    const au = d.audit || {}, ep = d.endpoint || {}, fo = d.fonts || {};
     document.getElementById('ov-audit').innerHTML = [
       ['审核口径', au.prompt_ok ? badge(au.prompt_override ? '使用本地覆盖' : '使用仓库版本', 'ok')
                                   + ` <span class="mono">${esc(au.prompt_file)}</span>` : badge('缺失，全部拦截', 'err')],
       ['中央 LLM', au.llm_available ? badge('可用', 'ok') : (au.llm_loaded ? badge('不可用', 'err') : badge('未加载', 'err'))],
       ['模板白名单', fmtNum(au.templates || 0) + ' 条' + (au.templates ? '' : '（清单缺失或读取失败，PB 回复整条送审）')],
       ['判定缓存', fmtNum(au.cache_size || 0) + ' 条'],
+      ['转发长图字体', fo.name ? badge(fo.name, 'ok') + (fo.emoji ? '' : ' <span class="hint">没有彩色表情字体，表情可能显示不出来</span>')
+                              : badge('未找到中文字体，转发消息无法发送', 'err')],
       ['OneBot 端点', ep.running ? badge('运行中', 'ok') + ` <span class="mono">${esc(ep.host)}:${esc(ep.port)}</span>`
                                  : badge(ep.error ? '启动失败：' + ep.error : '未运行', 'err')],
     ].map(r => `<dt>${esc(r[0])}</dt><dd>${r[1]}</dd>`).join('');

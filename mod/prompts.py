@@ -28,11 +28,19 @@ PB_OFFLINE = 'PB 暂时离线，请稍后再试'
 # ──────── 出站 ──────────────────────────────────────────────────────────
 AUDIT_UNAVAILABLE = '审核暂不可用，本条消息未发送'
 FORWARD_UNSUPPORTED = '内容过长或为合并转发消息，官方机器人暂不支持发送'
+FORWARD_FAILED = '转发消息转换失败，本条消息未发送'
 MEDIA_UNSUPPORTED = '因审核安全考虑，暂不支持发送语音和视频'
 GIF_UNSUPPORTED = '动图尚未支持'
 IMAGE_TOO_LARGE = '图片过大，本条消息未发送'
 IMAGE_FAILED = '图片处理失败，本条消息未发送'
 SEND_EMPTY = '（空消息）'
+
+# ──────── 转发消息长图上的说明 ──────────────────────────────────────────
+NOTE_ANIMATED = '（动图只显示第一帧）'
+NOTE_RECORD = '（语音消息，暂不支持显示）'
+NOTE_VIDEO = '（视频消息，暂不支持显示）'
+NOTE_NESTED = '（内层聊天记录无法显示）'
+NOTE_IMAGE_FAILED = '（图片处理失败，未能显示）'
 
 # ──────── 违规分类:ID → 对用户显示的名称 ────────────────────────────────
 CATEGORIES: dict[str, str] = {
@@ -53,6 +61,12 @@ FALLBACK_CATEGORY = 'other'
 def block_notice(category: str) -> str:
     name = CATEGORIES.get(category) or CATEGORIES[FALLBACK_CATEGORY]
     return f'该消息含有「{name}」，已被拦截'
+
+
+def forward_footer(total: int, cut: bool) -> str:
+    """转发消息转成图片后附在末尾的说明;total 是转发消息里的条数。"""
+    return ('> 本条消息由转发消息转换' + (f'，共 {total} 条' if total > 1 else '')
+            + ('，内容过长，后面的部分未显示' if cut else ''))
 
 
 def all_fixed() -> frozenset[str]:

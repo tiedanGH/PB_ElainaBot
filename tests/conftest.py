@@ -2,6 +2,7 @@
 
   · 真实组件:Event 解析(core.message.event)、@handler / @interceptor 装饰器、web_pages 注册表
   · 假组件:core.application(FakeApp:机器人、插件绑定、中央模块)、机器人的 sender、中央 LLM、图床
+  · 长图用 Pillow 自带的西文字体排版,不依赖系统装了什么字体(中文画成方框,不影响折行与分页)
   · 插件按框架 _import_plugin 的方式载入成 ``plugins.<目录名>`` 包;paths.DATA_DIR 指向沙箱,
     工作区与测试环境的 data/ 都不会被碰到;在线更新指向沙箱里的空目录,绝不对真实仓库跑 git fetch / pull
 
@@ -270,6 +271,7 @@ def clean(env):
             delattr(persist, name)
     env.m('framework').reset_bound_cache()
     env.m('audit.templates').load()
+    env.m('outbound.longimg')._fonts = latin_fonts(env)
     env.app.plugin_manager.bindings = {PLUGIN_NAME: [APPID]}
     env.sender.reset()
     env.other_bot.sender.reset()
@@ -279,6 +281,12 @@ def clean(env):
 
 
 # ──────── 数据构造 ──────────────────────────────────────────────────────
+
+def latin_fonts(env):
+    from PIL import ImageFont
+    longimg = env.m('outbound.longimg')
+    return longimg.Fonts(longimg.Face(ImageFont.load_default), name='测试字体')
+
 
 def set_config(env, **values):
     ok, errors, _clean = env.m('config').save(values)
@@ -351,7 +359,7 @@ def tiny_png(color=(255, 0, 0), size=(8, 8)) -> bytes:
 
 def pass_reply(system, text, images):
     import re
-    nonce = re.search(r'MSG_BEGIN_([0-9a-f]+)', text).group(1)
+    nonce = re.search(r'MSG_BEGIN_([0-9a-f]+)', system).group(1)     # 只有图片时正文里没有定界符
     return '{"nonce": "%s", "verdict": "pass", "category": ""}' % nonce
 
 

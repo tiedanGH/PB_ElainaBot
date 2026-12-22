@@ -3,8 +3,10 @@
   PB 的消息段 → 格式转换(指令提示改写、@ 标记全角替换、mqqapi:// 过滤、@ 段转官方 @、图片解码与压缩)
   → 白名单比对 → 中央 LLM 审核(文字 + 图片)→ 审核通过才上传图床 → 被动消息池取凭证(不够推主动)→ 发送
 
-任何一环失败都拦截:审核不通过回分类提示并留档,审核不可用回「审核暂不可用」;语音、视频、动图、转发消息
-换成对应的固定提示。预演模式下照常转换与审核,但不上传图床、不调用官方发送接口,只写出站记录。
+任何一环失败都拦截:审核不通过回分类提示并留档,审核不可用回「审核暂不可用」;语音、视频、动图换成对应的固定提示。
+预演模式下照常转换与审核,但不上传图床、不调用官方发送接口,只写出站记录。
+
+合并转发(含 PB 的长文本输出)排成长图发送:先排版确定会显示哪些内容,审核这些文字与原图,通过后才绘制(process_forward)。
 
 同一目标的消息按收到的顺序逐条处理(PB 的多条消息、过程提示要保持先后),不同目标互不阻塞。
 """
@@ -14,20 +16,22 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .. import config, framework, paths, prompts, state, store
 from ..audit import reviewer as audit
 from ..audit import templates
 from ..dispatcher import admission
 from ..onebot import msgcache
-from . import media, outbox, pool
-from .sanitize import sanitize_pb_text
+from . import forward, media, outbox, pool
+from .sanitize import sanitize_pb_text, segments
 
 _IMG_TOKEN = '\x00IMG{}\x00'
 _IMG_TOKEN_RE = re.compile(r'\x00IMG(\d+)\x00')
 _UPLOAD_TIMEOUT = 60.0
 _SEND_RETRIES = 3
+_LENGTH_CODES = frozenset({40054007, 40054018})     # 平台判消息内容超长
+_MAX_THUMBS = 12
 
 
 @dataclass
@@ -45,13 +49,14 @@ class Target:
 
 @dataclass
 class Outgoing:
-    kind: str = 'text'          # text / markdown / notice
+    kind: str = 'text'          # text / markdown / forward(转发消息转成的长图,按 Markdown 发送)
     text: str = ''              # 最终文字;markdown 里图片位置是占位符
     images: list = field(default_factory=list)
     pb_text: str = ''           # PB 自己的文字(转换后,不含本插件生成的 @),白名单与审核用这一份
     fixed: bool = False         # 本插件的固定提示
     origin: str = 'pb'          # pb / plugin
     command: str = ''           # 触发这条输出的指令(留档用)
+    halves: list = field(default_factory=list)      # 平台判超长时改为依次发送的几段文字(图片占位符与 text 相同)
 
 
 # ──────── 目标解析与准入 ────────────────────────────────────────────────
@@ -77,14 +82,6 @@ def resolve_user(appid: str, qq) -> tuple[Target | None, str]:
 
 
 # ──────── 格式转换 ──────────────────────────────────────────────────────
-
-def _segments(message) -> list[dict]:
-    if isinstance(message, str):
-        return [{'type': 'text', 'data': {'text': message}}]
-    if isinstance(message, dict):
-        return [message]
-    return [s for s in (message or []) if isinstance(s, dict)]
-
 
 def _at_text(target: Target, qq: str) -> tuple[str, bool]:
     """at 段:群里转成官方 @(用绑定表找回该机器人下的 openid),找不到就退回昵称文字。"""
@@ -113,7 +110,7 @@ async def compose(target: Target, message) -> Outgoing | Notice | None:
     pb_parts: list[str] = []
     raw_images: list[bytes] = []
     has_at = False
-    for seg in _segments(message):
+    for seg in segments(message):
         kind = str(seg.get('type') or '')
         data = seg.get('data') if isinstance(seg.get('data'), dict) else {}
         if kind == 'text':
@@ -243,11 +240,11 @@ async def _upload(target: Target, images) -> list[str | None]:
     return urls
 
 
-async def _send(target: Target, content: str, markdown: bool) -> tuple[bool, str, str]:
-    """用被动凭证发送,凭证失效就换下一条;池里没有可用凭证时推主动消息。返回 (成功, 官方消息 ID, 路线说明)。"""
+async def _send(target: Target, content: str, markdown: bool) -> tuple[bool, str, str, int | None]:
+    """用被动凭证发送,凭证失效就换下一条;池里没有可用凭证时推主动消息。返回 (成功, 官方消息 ID, 路线说明, 错误码)。"""
     sender = framework.sender(target.appid)
     if sender is None:
-        return False, '', '找不到机器人'
+        return False, '', '找不到机器人', None
     send = sender.send_to_group if target.scope == 'group' else sender.send_to_user
     kwargs = {'msg_type': 2 if markdown else 0, 'skip_suffix': True}
     for _ in range(_SEND_RETRIES + 1):
@@ -264,15 +261,19 @@ async def _send(target: Target, content: str, markdown: bool) -> tuple[bool, str
         if ok:
             if ref is None:
                 store.count_active(f'{target.scope}:{target.number or target.openid}', True)
-            return True, _official_id(data), ('被动' if ref is not None else '主动')
+            return True, _official_id(data), ('被动' if ref is not None else '主动'), None
         code = _code(data)
         if ref is not None and code in pool.DEAD_CODES:
             pool.drop(target.key, ref['msg_id'])
             continue
         if ref is None:
             store.count_active(f'{target.scope}:{target.number or target.openid}', False)
-        return False, '', f'发送失败（错误码 {code}）' if code else '发送失败'
-    return False, '', '被动凭证连续失效'
+        return False, '', f'发送失败（错误码 {code}）' if code else '发送失败', code
+    return False, '', '被动凭证连续失效', None
+
+
+async def _thumbs(images) -> list[str]:
+    return await asyncio.to_thread(lambda: [outbox.thumbnail(img.data) for img in images[:_MAX_THUMBS]])
 
 
 async def deliver(target: Target, out: Outgoing, verdict: audit.Verdict, *, int_id: int | None = None,
@@ -283,7 +284,7 @@ async def deliver(target: Target, out: Outgoing, verdict: audit.Verdict, *, int_
              'target_label': f'{"群" if target.scope == "group" else "私聊"} {target.label or target.number}',
              'kind': 'notice' if out.fixed else out.kind, 'origin': out.origin,
              'audit': {'whitelist': '免审', 'cache': '通过（缓存）', 'model': '通过', 'empty': '无需审核'}.get(verdict.source, '通过'),
-             'thumbs': [outbox.thumbnail(img.data) for img in out.images]}
+             'thumbs': await _thumbs(out.images)}
     if cfg['dry_run']:
         entry.update(status='dry_run', content=render_text(out),
                      route=f'池内剩余 {pool.remaining(target.key)} 次' if pool.remaining(target.key) else '池空（会推主动）')
@@ -291,7 +292,14 @@ async def deliver(target: Target, out: Outgoing, verdict: audit.Verdict, *, int_
         return outbox.record(entry)
     urls = await _upload(target, out.images) if out.images else []
     content = render_text(out, urls) if out.images else out.text
-    ok, official, route = await _send(target, content, out.kind == 'markdown')
+    markdown = out.kind in ('markdown', 'forward')
+    ok, official, route, code = await _send(target, content, markdown)
+    if code in _LENGTH_CODES and out.halves:
+        for half in out.halves:
+            ok, official, route, code = await _send(target, render_text(replace(out, text=half), urls), markdown)
+            if not ok:
+                break
+        route += '，超长后分条发送'
     if ok and int_id is not None and official:
         msgcache.set_official(int_id, target.appid, official)
     entry.update(status='sent' if ok else 'failed', content=content, route=route)
@@ -313,7 +321,11 @@ def _archive(target: Target, out: Outgoing, verdict: audit.Verdict, ctx: dict) -
         import os
         folder = paths.data_file(paths.ARCHIVE_DIR)
         os.makedirs(folder, exist_ok=True)
+        room = int(config.get()['image_total_mb']) * 1024 * 1024     # 转发消息的图片合计可以超过这个数,只留前面的
         for img in out.images:
+            room -= img.size
+            if room < 0:
+                break
             name = f'{int(time.time())}_{img.sha[:16]}.{img.ext}'
             with open(os.path.join(folder, name), 'wb') as f:
                 f.write(img.data)
@@ -331,6 +343,34 @@ def _archive(target: Target, out: Outgoing, verdict: audit.Verdict, ctx: dict) -
     })
 
 
+async def _replaced(target: Target, text: str, reason: str, int_id: int | None) -> dict:
+    """整条消息换成固定提示;原因只进日志与出站记录。"""
+    if reason:
+        framework.log.warning(f'[出站] 发往 {target.scope}:{target.number or target.openid} 的消息换成提示「{text}」：{reason}')
+    out = Outgoing('text', str(text), [], str(text), fixed=True, origin='plugin')
+    return await deliver(target, out, audit.Verdict('pass', source='whitelist'), int_id=int_id, note=reason)
+
+
+async def _reject(target: Target, composed: Outgoing, verdict: audit.Verdict, ctx: dict) -> dict:
+    """没通过审核:违规的留档,向目标发固定提示,再记一条「已拦截」。"""
+    if verdict.status == 'block':
+        _archive(target, composed, verdict, ctx)
+        notice = prompts.block_notice(verdict.category)
+    else:
+        notice = prompts.AUDIT_UNAVAILABLE
+    framework.log.info(f'[审核] 拦截发往 {target.scope}:{target.number or target.openid} 的消息：{verdict.status} '
+                       f'{verdict.category} {verdict.reason[:80]}')
+    out = Outgoing('text', notice, [], notice, fixed=True, origin='plugin')
+    entry = await deliver(target, out, audit.Verdict('pass', source='whitelist'))
+    blocked = dict(entry)
+    blocked.update(status='blocked', kind=composed.kind, content=render_text(composed), origin='pb',
+                   audit=('拦截：' + prompts.CATEGORIES.get(verdict.category, verdict.category))
+                   if verdict.status == 'block' else '审核不可用',
+                   note=verdict.reason[:120], thumbs=await _thumbs(composed.images))
+    blocked.pop('time', None)
+    return outbox.record(blocked)
+
+
 async def process(target: Target, message, *, int_id: int | None = None, ctx: dict | None = None) -> dict | None:
     """PB 的一条消息:转换 → 审核 → 发送(或换成提示)。同一目标串行。"""
     ctx = ctx or {}
@@ -339,29 +379,49 @@ async def process(target: Target, message, *, int_id: int | None = None, ctx: di
         if composed is None:
             return None
         if isinstance(composed, str):
-            reason = getattr(composed, 'reason', '')
-            if reason:
-                framework.log.warning(f'[出站] 发往 {target.scope}:{target.number or target.openid} 的消息换成提示'
-                                      f'「{composed}」：{reason}')
-            out = Outgoing('text', str(composed), [], str(composed), fixed=True, origin='plugin')
-            return await deliver(target, out, audit.Verdict('pass', source='whitelist'), int_id=int_id, note=reason)
+            return await _replaced(target, composed, getattr(composed, 'reason', ''), int_id)
         composed.command = ctx.get('command', '')
         verdict = await review(composed)
-        if verdict.status == 'pass':
-            return await deliver(target, composed, verdict, int_id=int_id)
-        if verdict.status == 'block':
-            _archive(target, composed, verdict, ctx)
-            notice = prompts.block_notice(verdict.category)
-        else:
-            notice = prompts.AUDIT_UNAVAILABLE
-        framework.log.info(f'[审核] 拦截发往 {target.scope}:{target.number or target.openid} 的消息：{verdict.status} '
-                           f'{verdict.category} {verdict.reason[:80]}')
-        out = Outgoing('text', notice, [], notice, fixed=True, origin='plugin')
-        entry = await deliver(target, out, audit.Verdict('pass', source='whitelist'))
-        blocked = dict(entry)
-        blocked.update(status='blocked', kind=composed.kind, content=render_text(composed), origin='pb',
-                       audit=('拦截：' + prompts.CATEGORIES.get(verdict.category, verdict.category))
-                       if verdict.status == 'block' else '审核不可用',
-                       note=verdict.reason[:120], thumbs=[outbox.thumbnail(img.data) for img in composed.images])
-        blocked.pop('time', None)
-        return outbox.record(blocked)
+        if verdict.status != 'pass':
+            return await _reject(target, composed, verdict, ctx)
+        return await deliver(target, composed, verdict, int_id=int_id)
+
+
+# ──────── 合并转发 ──────────────────────────────────────────────────────
+
+def _paragraphs(*parts: str) -> str:
+    return '\n\n'.join(p for p in parts if p)
+
+
+def _draw(fwd: forward.Converted) -> list[media.Image]:
+    limit = int(config.get()['image_max_mb']) * 1024 * 1024
+    return [media.compress(img, limit) for img in fwd.render()]
+
+
+async def process_forward(target: Target, params: dict, *, int_id: int | None = None, ctx: dict | None = None) -> dict | None:
+    """PB 的一条合并转发:排版 → 审核会显示的全部文字与每一张原图 → 画成长图 → 放进同一条 Markdown 发送。"""
+    ctx = ctx or {}
+    async with _lock(target.key):
+        try:
+            fwd = await forward.convert(target.appid, params)
+            if fwd is None:
+                return None
+            source = Outgoing('forward', fwd.text(_IMG_TOKEN), fwd.images, fwd.audit_text, command=ctx.get('command', ''))
+            verdict = await audit.review_all(source.pb_text, source.images)
+            if verdict.status != 'pass':
+                return await _reject(target, source, verdict, ctx)
+            async with state.slot('render_lock', asyncio.Lock):     # 一次只画一条,免得占满 CPU 与内存
+                images = await asyncio.to_thread(_draw, fwd)
+        except Exception as e:
+            reason = str(e) if isinstance(e, forward.ForwardError) else f'{type(e).__name__}: {e}'
+            framework.report(f'[出站] 转发消息转换失败：{reason}', appid=target.appid)
+            return await _replaced(target, prompts.FORWARD_FAILED, reason, int_id)
+        blocks = [_IMG_TOKEN.format(i) for i in range(len(images))]
+        footer = prompts.forward_footer(fwd.total, fwd.cut)
+        half = (len(blocks) + 1) // 2
+        out = Outgoing('forward', _paragraphs(fwd.lead, *blocks, footer), images,
+                       halves=[_paragraphs(fwd.lead, *blocks[:half]), _paragraphs(*blocks[half:], footer)] if len(blocks) > 1 else [])
+        note = f'转发消息 {fwd.total} 条，转成 {len(images)} 张图片'
+        if fwd.problems:
+            note += f'；{len(fwd.problems)} 张原图无法显示：{fwd.problems[0]}'
+        return await deliver(target, out, verdict, int_id=int_id, note=note)

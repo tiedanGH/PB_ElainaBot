@@ -51,7 +51,7 @@ async def test_overview_and_config(env, webui):
     serve_group(env)
     data = await _get(web_pages, ui, '/overview')
     assert data['dry_run'] is True and data['bots'][0]['appid'] == APPID and data['bots'][0]['connected'] is False
-    assert data['audit']['prompt_ok'] is True
+    assert data['audit']['prompt_ok'] is True and data['fonts'] == {'name': '测试字体', 'emoji': False}
     cfg = await _get(web_pages, ui, '/config')
     assert cfg['groups'][0]['whitelisted'] is True and cfg['groups'][0]['group_no'] == '123456789'
     assert cfg['providers'][0]['models'] == ['fake-vision']
@@ -60,6 +60,15 @@ async def test_overview_and_config(env, webui):
     assert r['ok'] and env.m('config').get()['pb_prefix'] == '!!'
     r = await _post(web_pages, ui, '/config', {'values': {'onebot_port': 'abc'}})
     assert not r['ok'] and 'onebot_port' in r['errors']
+
+
+async def test_overview_warns_without_chinese_font(env, webui, monkeypatch):
+    ui, web_pages = webui
+    longimg = env.m('outbound.longimg')
+    monkeypatch.setattr(longimg, '_fonts', None)
+    monkeypatch.setattr(longimg, 'find_fonts', lambda: None)
+    data = await _get(web_pages, ui, '/overview')
+    assert data['fonts']['name'] == '' and any('中文字体' in w for w in data['warnings'])
 
 
 async def test_bindings_routes(env, webui):

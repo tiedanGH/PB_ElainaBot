@@ -1,4 +1,4 @@
-"""图片处理:格式识别、动图拒绝、压缩、合计上限、地址检查。"""
+"""图片处理:格式识别、动图拒绝与取第一帧、透明底、压缩、合计上限、地址检查。"""
 
 import base64
 import io
@@ -10,11 +10,15 @@ from PIL import Image
 from conftest import tiny_png
 
 
-def _gif(frames: int) -> bytes:
+def _frames(frames: int, fmt: str) -> bytes:
     imgs = [Image.new('RGB', (8, 8), ((60 * i) % 256, 0, 0)) for i in range(frames)]
     out = io.BytesIO()
-    imgs[0].save(out, 'GIF', save_all=frames > 1, append_images=imgs[1:])
+    imgs[0].save(out, fmt, save_all=frames > 1, append_images=imgs[1:])
     return out.getvalue()
+
+
+def _gif(frames: int) -> bytes:
+    return _frames(frames, 'GIF')
 
 
 def test_sniff_formats(env):
@@ -38,6 +42,41 @@ def test_prepare_rejects_animated_gif_and_converts_static(env):
     assert img.mime == 'image/png' and (img.width, img.height) == (8, 8)
     with pytest.raises(media.ImageError):
         media.prepare(b'not an image')
+
+
+@pytest.mark.parametrize('fmt', ['GIF', 'PNG', 'WEBP'])
+def test_animated_images_are_rejected_or_reduced_to_first_frame(env, fmt):
+    media = env.m('outbound.media')
+    data = _frames(3, fmt)
+    with pytest.raises(media.ImageError) as e:
+        media.prepare(data)
+    assert e.value.kind == 'gif'
+    img, animated = media.still(data)
+    assert animated and img.mime == 'image/png'
+    shown = Image.open(io.BytesIO(img.data))
+    assert getattr(shown, 'n_frames', 1) == 1 and max(shown.convert('RGB').getpixel((4, 4))) < 10, '第一帧是黑色'
+
+
+def test_still_flattens_transparency_and_keeps_opaque_bytes(env):
+    media = env.m('outbound.media')
+    clear = Image.new('RGBA', (10, 10), (0, 0, 0, 0))
+    clear.putpixel((3, 3), (255, 0, 0, 255))
+    out = io.BytesIO()
+    clear.save(out, 'PNG')
+    img, animated = media.still(out.getvalue())
+    shown = Image.open(io.BytesIO(img.data))
+    assert not animated and shown.mode == 'RGB' and shown.getpixel((0, 0)) == (255, 255, 255) and shown.getpixel((3, 3)) == (255, 0, 0)
+    assert media.still(tiny_png())[0].data == tiny_png()
+    with pytest.raises(media.ImageError):
+        media.still(b'not an image')
+
+
+def test_still_refuses_huge_dimensions(env, monkeypatch):
+    media = env.m('outbound.media')
+    monkeypatch.setattr(media, '_MAX_PIXELS', 50)
+    with pytest.raises(media.ImageError) as e:
+        media.still(tiny_png())
+    assert e.value.kind == 'too_large'
 
 
 def test_compress_and_fit_total(env):

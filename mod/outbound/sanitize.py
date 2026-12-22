@@ -1,4 +1,4 @@
-"""PB 输出文字的安全转换:指令提示改写(N23)、@ 标记的全角替换(N24)、mqqapi:// 过滤。
+"""PB 输出的解析与文字的安全转换:拆消息段、指令提示改写(N23)、@ 标记的全角替换(N24)、mqqapi:// 过滤。
 
 PB 的输出完全由用户代码决定,文字里可能夹带官方平台会解析的 @ 标记:@用户 ``<qqbot-at-user id=... />``、
 @全体 ``<qqbot-at-everyone />`` 以及旧写法 ``<@openid>``。不处理的话,任何人都能绕过绑定表随意 @ 人或 @全体,
@@ -21,6 +21,15 @@ _QQBOT_AT_RE = re.compile(r'<(\s*/?\s*qqbot-at-(?:user|everyone)\b[^<>]*)(>?)', 
 # 旧写法 <@openid>、<@!openid>、<@everyone>
 _LEGACY_AT_RE = re.compile(r'<(\s*@[^<>]*)(>?)')
 _MQQAPI_RE = re.compile(r'mqqapi(\s*):(\s*)//', re.IGNORECASE)
+
+
+def segments(message) -> list[dict]:
+    """OneBot 消息 → 消息段列表;纯字符串与单个消息段也接受。"""
+    if isinstance(message, str):
+        return [{'type': 'text', 'data': {'text': message}}]
+    if isinstance(message, dict):
+        return [message]
+    return [s for s in (message or []) if isinstance(s, dict)]
 
 
 def _fullwidth(m: re.Match) -> str:

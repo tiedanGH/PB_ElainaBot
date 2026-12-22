@@ -1,11 +1,12 @@
 /* ──── 出站记录 ──── */
 (function () {
+  const KIND = {markdown: 'Markdown', forward: '转发长图', notice: '本插件提示'};
   const STATUS = {dry_run: ['预演', 'accent'], sent: ['已发送', 'ok'], blocked: ['已拦截', 'err'], failed: ['发送失败', 'warn']};
 
   function row(e) {
     const st = STATUS[e.status] || [e.status, ''];
     const imgs = (e.thumbs || []).filter(Boolean).map(u => `<img src="${esc(u)}" alt="">`).join('');
-    const meta = [e.kind === 'markdown' ? 'Markdown' : (e.kind === 'notice' ? '本插件提示' : '文本'),
+    const meta = [KIND[e.kind] || '文本',
                   e.audit ? '审核：' + e.audit : '', e.route ? '凭证：' + e.route : '', e.note || ''].filter(Boolean).join(' · ');
     return `<tr><td class="nowrap muted">${esc(fmtTime(e.time))}</td><td>${badge(st[0], st[1])}</td>`
          + `<td class="mono">${esc(e.target_label || e.target || '')}</td>`

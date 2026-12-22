@@ -30,6 +30,14 @@ def test_config_bad_values_fall_back_with_warning(env):
     assert len(config.warnings()) == 4
 
 
+def test_config_forward_settings(env):
+    config = env.m('config')
+    cfg = config.load()
+    assert (cfg['forward_single_height'], cfg['forward_page_height'], cfg['forward_max_images']) == (12000, 8000, 6)
+    ok, errors, _ = config.save({'forward_single_height': 1000, 'forward_page_height': 30000, 'forward_max_images': 0})
+    assert not ok and set(errors) == {'forward_single_height', 'forward_page_height', 'forward_max_images'}
+
+
 def test_config_save_is_strict(env):
     config = env.m('config')
     ok, errors, _ = config.save({'pb_prefix': '/', 'onebot_port': 'x'})

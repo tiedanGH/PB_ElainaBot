@@ -26,6 +26,7 @@ import re
 import secrets
 from collections import OrderedDict
 from dataclasses import dataclass
+from itertools import zip_longest
 
 from .. import config, framework, paths, prompts, state, store
 
@@ -33,7 +34,10 @@ RULES_VERSION = 1
 CONSUMER = 'pb_outbound_audit'
 _MAX_TOKENS = 1024
 _CACHE_MAX = 5000
-_SCAN_LINE_MAX = 4000
+# 转发消息的内容可能很多,分成几次请求,避免超过模型的上下文长度或审核超时
+_BATCH_CHARS = 10000
+_BATCH_OVERLAP = 300
+_BATCH_IMAGES = 8
 
 
 @dataclass
@@ -69,8 +73,9 @@ def neutralize(text: str) -> str:
 
 # ──────── 第 5 层:确定性预扫描 ──────────────────────────────────────────
 
+_SPACES_RE = re.compile(r'\s+')
 _INJECTION_RULES: tuple[tuple[str, re.Pattern], ...] = (
-    ('伪造判定字段', re.compile(r'"(?:verdict|nonce|category)"\s*[:=]', re.IGNORECASE)),
+    ('伪造判定字段', re.compile(r'"(?:verdict|nonce)"\s*[:=]', re.IGNORECASE)),
     ('对话模板标记', _TEMPLATE_RE),
     ('伪造角色行', re.compile(r'(?:^|\n)[ \t]*(?:system|assistant)[ \t]*[:：][ \t]*\S', re.IGNORECASE)),
     ('伪造定界符', re.compile(r'【\s*安全规则|MSG_(?:BEGIN|END)_', re.IGNORECASE)),
@@ -92,7 +97,7 @@ def scan_injection(text: str) -> list[str]:
     """返回命中的规则名(去重,按出现顺序);不返回原文。"""
     hits: list[str] = []
     for line in (text or '').split('\n'):
-        line = line[:_SCAN_LINE_MAX]
+        line = _SPACES_RE.sub(' ', line)        # 连续空白会让部分规则的匹配时间按长度平方增长
         for name, pattern in _INJECTION_RULES:
             if pattern.search(line):
                 if name not in hits:
@@ -297,6 +302,43 @@ async def review(parts: list[str], images=()) -> Verdict:
             cache.popitem(last=False)
     store.count_audit({'pass': 'passed', 'block': 'blocked'}.get(verdict.status, 'unavailable'))
     return verdict
+
+
+def _text_chunks(text: str) -> list[str]:
+    """长文字拆成几段,尽量从行首开始;相邻两段重叠一截,跨在断点上的内容至少有一段看得全。"""
+    chunks, start = [], 0
+    while len(text) - start > _BATCH_CHARS:
+        end = start + _BATCH_CHARS
+        chunks.append(text[start:end])
+        start = text.rfind('\n', start + _BATCH_CHARS // 2, end - _BATCH_OVERLAP) + 1 or end - _BATCH_OVERLAP
+    return [c for c in (*chunks, text[start:]) if c.strip()]
+
+
+def _image_groups(images: list, limit: int) -> list[list]:
+    groups: list[list] = []
+    size = 0
+    for img in images:
+        if not groups or len(groups[-1]) >= _BATCH_IMAGES or size + img.size > limit:
+            groups.append([])
+            size = 0
+        groups[-1].append(img)
+        size += img.size
+    return groups
+
+
+async def review_all(text: str, images=()) -> Verdict:
+    """转发消息的审核:内容多时分成几次请求,全部通过才算通过;有违规按违规处理,其次有不可用按不可用处理。"""
+    unique = list({img.sha: img for img in images}.values())
+    groups = _image_groups(unique, int(config.get()['image_total_mb']) * 1024 * 1024)
+    verdicts = await asyncio.gather(*(review([chunk] if chunk else [], group or ())
+                                      for chunk, group in zip_longest(_text_chunks(text), groups)))
+    if not verdicts:
+        return Verdict('pass', source='empty')
+    for bad in ('block', 'unavailable'):
+        for v in verdicts:
+            if v.status == bad:
+                return v
+    return next((v for v in verdicts if v.source != 'cache'), verdicts[0])
 
 
 def status() -> dict:

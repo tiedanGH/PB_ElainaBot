@@ -121,13 +121,22 @@ async def test_send_actions_reply_immediately_and_process_in_background(env, ser
         assert r['status'] == 'failed'
         r = await call(ws, 'send_group_forward_msg', {'group_id': 123456789, 'messages': []})
         assert r['status'] == 'failed'
+        nodes = [{'type': 'node', 'data': {'user_id': 1, 'name': '甲', 'content': [{'type': 'text', 'data': {'text': '长输出'}}]}}]
+        r = await call(ws, 'send_group_forward_msg', {'group_id': 55555555, 'messages': nodes})
+        assert r['status'] == 'failed'
+        for action, key, value in (('send_group_forward_msg', 'group_id', 123456789), ('send_private_forward_msg', 'user_id', 10001)):
+            r = await call(ws, action, {key: value, 'messages': nodes, 'source': '运行结果'})
+            assert r['status'] == 'ok' and isinstance(r['data']['message_id'], int)
+        r = await call(ws, 'get_msg', {'message_id': r['data']['message_id']})
+        assert r['data']['message'] == [{'type': 'text', 'data': {'text': '[转发消息]'}}]
         for _ in range(50):
             await asyncio.sleep(0.02)
-            if len(env.m('outbound.outbox').recent(10)) >= 4:
+            if len(env.m('outbound.outbox').recent(10)) >= 8:
                 break
-        contents = [e['content'] for e in env.m('outbound.outbox').recent(10) if e['origin'] == 'plugin']
-        prompts = env.m('prompts')
-        assert contents.count(prompts.AUDIT_UNAVAILABLE) == 2 and prompts.FORWARD_UNSUPPORTED in contents
+        entries = env.m('outbound.outbox').recent(10)
+        notices = [e['content'] for e in entries if e['origin'] == 'plugin']
+        assert notices == [env.m('prompts').AUDIT_UNAVAILABLE] * 4
+        assert sorted(e['kind'] for e in entries if e['status'] == 'blocked') == ['forward', 'forward', 'text', 'text']
         await ws.close()
 
 
