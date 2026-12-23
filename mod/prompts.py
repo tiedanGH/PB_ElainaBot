@@ -10,8 +10,20 @@ mod/audit/audit_prompt.md(可用 data/audit_prompt.md 本地覆盖),bot 不会�
 from __future__ import annotations
 
 # ──────── 绑定 ──────────────────────────────────────────────────────────
-BIND_UNAVAILABLE = '因缺失重要验证算法，暂不支持自行绑定'
-NEED_BIND = '你还没有绑定 QQ 号，暂时无法使用 PB；目前只能由管理员在后台绑定'
+NEED_BIND = '你还没有绑定 QQ 号，暂时无法使用 PB。发送「/绑定 你的QQ号」即可绑定'
+NEED_BIND_ADMIN = '你还没有绑定 QQ 号，暂时无法使用 PB；目前只能由管理员在后台绑定'
+BIND_BUTTON = '绑定 QQ 号'
+PROFILE_BUTTON = '个人信息'
+BIND_USAGE = '请发送「/绑定 你的QQ号」，QQ 号为 5~12 位数字，会进行自动核对'
+BIND_OK = '绑定成功，现在可以使用 PB 了'
+BIND_ALREADY = '你已经绑定过 QQ 号，需要更换请联系管理员'
+BIND_TAKEN = '该 QQ 号已被其他用户绑定，有疑问请联系管理员'
+BIND_PROTECTED = '该 QQ 号不能自行绑定，请联系管理员'
+BIND_MISMATCH = '验证未通过，请确认填写的是你当前使用的 QQ 号；多次不通过请联系管理员'
+BIND_UNCLEAR = '该 QQ 号无法自动验证，请确认号码无误，或联系管理员绑定'
+BIND_LIMITED = '你今天验证不通过的次数过多，请明天再试或联系管理员'
+BIND_RUNNING = '上一次验证还没有完成，请稍候'
+BIND_UNAVAILABLE = '验证服务暂时不可用，请稍后再试'
 GROUP_BIND_OK = '已将本群绑定到指定的群号'
 GROUP_BIND_BAD = '群号格式不正确，应为 5~12 位数字'
 GROUP_BIND_CONFLICT = '该群号已绑定到其他群，请在面板中处理'

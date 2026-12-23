@@ -60,7 +60,7 @@ class FakeSender:
 
     def reset(self):
         self.sent: list[dict] = []
-        self.fail_codes: list = []          # 依次弹出:非 None 表示这一次发送失败并返回该错误码
+        self.fail_codes: list = []          # 依次弹出:非 None 表示这一次发送失败并返回该错误码(字典则原样作为响应)
         self.records: dict[str, dict] = {}  # get_group_record 的返回值
         self.bot_states: dict[str, dict] = {}
         self.state_queries: list[str] = []
@@ -71,7 +71,7 @@ class FakeSender:
         call = {'scope': scope, 'target': target, 'content': content, **kw}
         self.sent.append(call)
         if code is not None:
-            return False, {'code': code, 'message': 'fake error'}, {}
+            return False, code if isinstance(code, dict) else {'code': code, 'message': 'fake error'}, {}
         self._n += 1
         return True, {'id': f'OFFICIAL{self._n}'}, {}
 

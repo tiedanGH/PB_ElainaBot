@@ -106,7 +106,7 @@ async def test_not_forwarded_messages(env, pushed):
     serve_group(env)
     bind_user(env)
     inbound = env.m('dispatcher.inbound')
-    for text in ('run python print(1)', '##项目', '#pb help', '/绑定', '/绑定群 123456', 'pb help'):
+    for text in ('run python print(1)', '##项目', '#pb help', '/绑定', '/绑定 10001', '/绑定群 123456', 'pb help'):
         await inbound.handle(group_event(env, content=text))
     assert pushed == [] and notices(env) == []
 
@@ -159,10 +159,8 @@ async def test_interceptor_never_blocks_dispatch(env, pushed):
     assert len(pushed) == 1
 
 
-async def test_bind_commands(env, pushed):
+async def test_bind_group_command(env, pushed):
     commands, prompts, store = env.m('dispatcher.commands'), env.m('prompts'), env.m('store')
-    await commands.bind_user(group_event(env, content='/绑定 10001'), None)
-    assert notices(env) == [prompts.BIND_UNAVAILABLE] and store.user_by_qq(APPID, '10001') is None
     pattern = re.compile(r'^/?绑定群(?:\s+(?P<no>\S+))?\s*$', re.DOTALL)
     ev = group_event(env, author=OWNER, content='/绑定群 123456789')
     await commands.bind_group(ev, pattern.search('/绑定群 123456789'))

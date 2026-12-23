@@ -16,13 +16,14 @@ from dataclasses import dataclass
 import yaml
 
 from . import framework, paths
+from .store import QQ_RE
 
 
 @dataclass(frozen=True)
 class Field:
     key: str
     default: object
-    kind: str        # bool / prefix / lines / paths / int / secret / str
+    kind: str        # bool / prefix / lines / qqs / paths / int / secret / str
     label: str
     help: str = ''
     min: int = 0
@@ -36,6 +37,10 @@ FIELDS: tuple[Field, ...] = (
           '必须与 PB 所在 Mirai Console 的 commandPrefix 一致；用户发 /pb 时转给 PB 的是「此前缀 + pb」，PB 回复里的此前缀提示发出前改回 /'),
     Field('group_whitelist', [], 'lines', '群白名单',
           '每行一个 group_openid，行内 # 之后可写备注；只有白名单群（且已绑定群号、全量、已授权主动消息）提供 PB 服务'),
+    Field('self_bind', True, 'bool', '自助绑定',
+          '用户发送「/绑定 QQ号」，经第三方验证接口核对通过后自动绑定，核对时会把 appid、该用户的 openid 与所填 QQ 号发给接口；关闭后只能在面板绑定'),
+    Field('protected_qq', [], 'qqs', '禁止自助绑定的 QQ 号',
+          '每行一个，只能在面板绑定。验证只比对头像，换上别人的头像就能通过，而 PB 按 QQ 号认管理员：请填上全部 PB 管理员的 QQ 号'),
     Field('onebot_port', 18095, 'int', 'OneBot 端点端口',
           '只监听 127.0.0.1；Overflow 正向 WebSocket 的地址为 ws://127.0.0.1:<端口>/onebot/<appid>，修改后端点自动重启', 1, 65535),
     Field('onebot_token', '', 'secret', 'OneBot 端点 token',
@@ -138,15 +143,16 @@ def _parse(f: Field, value):
         if bad:
             return dirs, '必须是绝对路径：' + '、'.join(bad)
         return dirs, ''
-    if f.kind == 'lines':
+    if f.kind in ('lines', 'qqs'):
+        qq = f.kind == 'qqs'
         ids, bad = [], []
         for token in split_lines(value):
-            if not _ID_RE.match(token):
+            if not (QQ_RE if qq else _ID_RE).match(token):
                 bad.append(token[:40])
             elif token not in ids:
                 ids.append(token)
         if bad:
-            return ids, '以下内容不是合法的 group_openid：' + '、'.join(bad)
+            return ids, f'以下内容不是合法的 {"QQ 号" if qq else "group_openid"}：' + '、'.join(bad)
         return ids, ''
     return value, ''
 
@@ -181,7 +187,7 @@ def render(clean: dict) -> str:
     for f in FIELDS:
         value = clean.get(f.key, f.default)
         lines.append(f'# {f.label}：{f.help}' if f.help else f'# {f.label}')
-        if f.kind in ('lines', 'paths'):
+        if f.kind in ('lines', 'qqs', 'paths'):
             if value:
                 lines.append(f'{f.key}:')
                 lines.extend(f'  - {_scalar(v)}' for v in value)

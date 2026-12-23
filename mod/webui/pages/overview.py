@@ -46,6 +46,9 @@ async def data(query: dict | None = None) -> dict:
         warnings.append('本插件还没有绑定机器人：在框架「插件管理 → 机器人绑定」里把本插件绑定到 PB 专用的机器人，绑定前不处理任何消息')
     if any(not b['robot_qq'] for b in bots):
         warnings.append('有机器人没有配置 robot_qq：Overflow 把它当作 bot 账号，未配置的机器人拒绝连接')
+    if cfg['self_bind'] and not cfg['protected_qq']:
+        warnings.append('自助绑定已开启，但「禁止自助绑定的 QQ 号」还是空的：验证只比对头像，换上别人的头像就能通过，'
+                        '请在「配置」页填上全部 PB 管理员的 QQ 号')
     st = audit.status()
     if not st['prompt_ok']:
         warnings.append('缺少审核口径（mod/audit/audit_prompt.md 与 data/audit_prompt.md 都缺失或为空）：PB 的输出将全部拦截')

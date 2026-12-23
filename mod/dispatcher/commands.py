@@ -4,7 +4,7 @@
     且不参与 handler 的匹配 —— 框架只要第一轮有 handler 匹配就不再做「补上 / 去掉开头的 /」的第二轮匹配,
     一个匹配一切的 handler 会让其他插件依赖第二轮的指令失效。拦截器只取快照、登记凭证,路由放到后台,
     返回 False 不阻断后续处理;插件机器人绑定对拦截器同样生效
-  · /绑定:任何人、任何环境都只回固定提示(D1、N25),不记录填写的内容
+  · /绑定 <QQ 号>:任何人、任何环境都可以绑定自己的 QQ 号,核对与写入见 binding.py
   · /绑定群 <群号>:主框架的仅主人指令(owner_only,主人是该机器人配置的 owner_ids),把当前群绑定到群号;
     非主人触发时由主框架拒绝(@bot 时回框架的仅主人提示,全量群里不 @bot 时不回)
 """
@@ -16,7 +16,7 @@ import asyncio
 from core.plugin.decorators import handler, interceptor
 
 from .. import framework, prompts, store
-from . import inbound
+from . import binding, inbound, router
 
 _MESSAGE_EVENTS = list(inbound.MESSAGE_EVENTS)
 
@@ -48,17 +48,17 @@ async def on_message(event):
     return False
 
 
-@handler(r'^/?绑定$', name='PB绑定', desc='绑定 QQ 号（暂不支持自行绑定）', priority=100, ignore_at_check=True,
+@handler(router.BIND_PATTERN, name='PB绑定', desc='绑定自己的 QQ 号', priority=100, ignore_at_check=True,
          event_types=_MESSAGE_EVENTS)
 async def bind_user(event, match):
-    if not framework.is_served(event.appid):
+    if not framework.is_served(event.appid) or getattr(event, 'is_bot', False):
         return
     snap = inbound.snapshot(event)
-    scope = 'group' if snap.is_group else 'private'
-    if store.user_for_event(snap.appid, snap.user_openid, snap.union_openid, scope) is None:
-        store.note_unbound(snap.appid, snap.user_openid, snap.nickname, snap.group_openid if snap.is_group else '',
-                           snap.union_openid)
-    await inbound.reply_notice(snap, prompts.BIND_UNAVAILABLE)
+    # 框架会补上开头的 / 再匹配一轮,「绑定 一下」这样的聊天也会走到这里,所以按原文判断
+    qq = router.bind_argument(inbound.command_text(snap)[0])
+    if qq is None or not snap.user_openid:
+        return
+    await inbound.reply_notice(snap, *await binding.bind(snap, qq))
 
 
 @handler(r'^/?绑定群(?:\s+(?P<no>\S+))?\s*$', name='PB绑定群', desc='仅主人：把当前群绑定到群号', priority=100,

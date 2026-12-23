@@ -15,8 +15,9 @@
     appidOptions('bg-appid');
     const users = data.users || [];
     document.getElementById('bd-users').innerHTML = users.length
-      ? '<tr><th>昵称</th><th>openid</th><th>QQ 号</th><th>更新时间</th><th></th></tr>'
+      ? '<tr><th>昵称</th><th>openid</th><th>QQ 号</th><th>来源</th><th>更新时间</th><th></th></tr>'
         + users.map(u => `<tr><td>${esc(u.nickname || '-')}</td><td class="mono">${esc(u.openid)}</td><td class="mono">${esc(u.qq)}</td>`
+          + `<td>${u.source === 'self' ? badge('自助', 'accent') : badge('面板')}</td>`
           + `<td class="muted nowrap">${esc(fmtTime(u.updated))}</td><td class="nowrap"><button class="btn small danger" `
           + `data-unbind-user="${esc(u.openid)}" data-appid="${esc(u.appid)}">解除</button></td></tr>`).join('')
       : '<tr><td class="empty">还没有绑定的用户</td></tr>';

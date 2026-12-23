@@ -30,7 +30,10 @@ _LEADING_MENTION_RE = re.compile(r'^\s*<@!?([^>\s]+)>\s*')
 _CLOSERS = '」』”’)）】]'
 
 
-_OWN_RE = re.compile(r'^/?绑定群?(?=\s|$)')
+# 参数可以紧跟在 /绑定 后面;不带 / 时后面只能是数字,「绑定手机号」这样的聊天不算指令
+BIND_PATTERN = r'^(?:/绑定(?=\s|\d|$)|绑定(?=\s*\d*\s*$))\s*(?P<qq>.*?)\s*$'
+_BIND_RE = re.compile(BIND_PATTERN, re.DOTALL)
+_BIND_GROUP_RE = re.compile(r'^/?绑定群(?=\s|$)')
 
 
 def strip_leading_mentions(text: str, other_ids) -> tuple[str, bool]:
@@ -50,9 +53,15 @@ def strip_leading_mentions(text: str, other_ids) -> tuple[str, bool]:
     return s.lstrip(), stripped
 
 
+def bind_argument(text: str) -> str | None:
+    """/绑定 后面的内容(没有时是空串);不是这条指令时返回 None。"""
+    m = _BIND_RE.match(text or '')
+    return m.group('qq') if m else None
+
+
 def is_own_command(text: str) -> bool:
     """本插件自己的指令(/绑定、/绑定群),由各自的 handler 处理。"""
-    return bool(_OWN_RE.match(text or ''))
+    return bind_argument(text) is not None or bool(_BIND_GROUP_RE.match(text or ''))
 
 
 def match_command(text: str) -> str | None:

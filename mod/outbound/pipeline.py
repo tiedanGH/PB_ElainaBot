@@ -31,6 +31,15 @@ _IMG_TOKEN_RE = re.compile(r'\x00IMG(\d+)\x00')
 _UPLOAD_TIMEOUT = 60.0
 _SEND_RETRIES = 3
 _LENGTH_CODES = frozenset({40054007, 40054018})     # 平台判消息内容超长
+_SERVER_ERRORS = 50_000_000     # 这个数以上是平台内部错误,消息可能已经发出
+# 与按钮无关的拒绝:去掉按钮重发也不会成功,还会加重限频,或把同一条消息发两次
+_FINAL_CODES = _LENGTH_CODES | {
+    40034006, 40034120, 40054017, 304025, 304061, 1100101, 1100103, 3300006,    # 内容没有通过平台检查
+    40034100, 40034133, 40073001, 1100100, 1100308,                             # 发送过于频繁
+    40034014, 40034136, 40054005,                                               # 判为重复消息
+}
+_NO_BUTTON_PERMISSION = 304037
+_BUTTON_RETRY_AFTER = 3600.0    # 平台说机器人没有按钮权限后,这么久之内不再带按钮
 _MAX_THUMBS = 12
 
 
@@ -57,6 +66,16 @@ class Outgoing:
     origin: str = 'pb'          # pb / plugin
     command: str = ''           # 触发这条输出的指令(留档用)
     halves: list = field(default_factory=list)      # 平台判超长时改为依次发送的几段文字(图片占位符与 text 相同)
+    buttons: list = field(default_factory=list)     # 消息下方的按钮,只有本插件的提示会带
+
+
+@dataclass
+class Sent:
+    ok: bool
+    route: str                  # 用了哪种凭证,或失败原因(出站记录里显示)
+    official: str = ''          # 官方消息 ID
+    code: int | None = None     # 失败时的错误码
+    plain: bool = False         # 按钮没有附带成功
 
 
 # ──────── 目标解析与准入 ────────────────────────────────────────────────
@@ -209,7 +228,7 @@ def _lock(key: str) -> asyncio.Lock:
 def _code(data) -> int | None:
     if not isinstance(data, dict):
         return None
-    raw = data.get('code') or data.get('err_code')
+    raw = data.get('err_code') or data.get('code')      # 两者可能不同,err_code 才是具体的业务错误码
     try:
         return int(raw)
     except (TypeError, ValueError):
@@ -240,14 +259,21 @@ async def _upload(target: Target, images) -> list[str | None]:
     return urls
 
 
-async def _send(target: Target, content: str, markdown: bool) -> tuple[bool, str, str, int | None]:
-    """用被动凭证发送,凭证失效就换下一条;池里没有可用凭证时推主动消息。返回 (成功, 官方消息 ID, 路线说明, 错误码)。"""
+async def _send(target: Target, content: str, markdown: bool, buttons: list | None = None) -> Sent:
+    """用被动凭证发送,凭证失效就换下一条;池里没有可用凭证时推主动消息。
+
+    按钮只能挂在 Markdown 消息下面,而且机器人不一定有发送按钮的权限:带着它失败过一次就去掉,不能因为它丢掉消息。
+    """
     sender = framework.sender(target.appid)
     if sender is None:
-        return False, '', '找不到机器人', None
+        return Sent(False, '找不到机器人')
     send = sender.send_to_group if target.scope == 'group' else sender.send_to_user
-    kwargs = {'msg_type': 2 if markdown else 0, 'skip_suffix': True}
+    extras, dropped = ({'buttons': buttons} if buttons else {}), ''
+    no_buttons = state.slot('no_buttons', dict)      # appid → 什么时候可以再试
+    if extras and time.time() < no_buttons.get(target.appid, 0):
+        extras, dropped = {}, '，未附带按钮（机器人没有按钮权限）'
     for _ in range(_SEND_RETRIES + 1):
+        kwargs = {'msg_type': 2 if markdown or 'buttons' in extras else 0, 'skip_suffix': True, **extras}
         ref = pool.acquire(target.key)
         try:
             if ref is not None:
@@ -261,15 +287,22 @@ async def _send(target: Target, content: str, markdown: bool) -> tuple[bool, str
         if ok:
             if ref is None:
                 store.count_active(f'{target.scope}:{target.number or target.openid}', True)
-            return True, _official_id(data), ('被动' if ref is not None else '主动'), None
+            return Sent(True, ('被动' if ref is not None else '主动') + dropped, _official_id(data), plain=bool(dropped))
         code = _code(data)
+        retry_plain = bool(extras) and code is not None and 0 < code < _SERVER_ERRORS and code not in _FINAL_CODES
+        if extras:
+            extras, dropped = {}, f'，未附带按钮（错误码 {code}）'
+        if code == _NO_BUTTON_PERMISSION:
+            no_buttons[target.appid] = time.time() + _BUTTON_RETRY_AFTER
         if ref is not None and code in pool.DEAD_CODES:
             pool.drop(target.key, ref['msg_id'])
             continue
         if ref is None:
             store.count_active(f'{target.scope}:{target.number or target.openid}', False)
-        return False, '', f'发送失败（错误码 {code}）' if code else '发送失败', code
-    return False, '', '被动凭证连续失效', None
+        if retry_plain:
+            continue
+        return Sent(False, f'发送失败（错误码 {code}）' if code else '发送失败', code=code)
+    return Sent(False, '被动凭证连续失效')
 
 
 async def _thumbs(images) -> list[str]:
@@ -284,7 +317,7 @@ async def deliver(target: Target, out: Outgoing, verdict: audit.Verdict, *, int_
              'target_label': f'{"群" if target.scope == "group" else "私聊"} {target.label or target.number}',
              'kind': 'notice' if out.fixed else out.kind, 'origin': out.origin,
              'audit': {'whitelist': '免审', 'cache': '通过（缓存）', 'model': '通过', 'empty': '无需审核'}.get(verdict.source, '通过'),
-             'thumbs': await _thumbs(out.images)}
+             'buttons': [b['text'] for row in out.buttons for b in row], 'thumbs': await _thumbs(out.images)}
     if cfg['dry_run']:
         entry.update(status='dry_run', content=render_text(out),
                      route=f'池内剩余 {pool.remaining(target.key)} 次' if pool.remaining(target.key) else '池空（会推主动）')
@@ -293,24 +326,26 @@ async def deliver(target: Target, out: Outgoing, verdict: audit.Verdict, *, int_
     urls = await _upload(target, out.images) if out.images else []
     content = render_text(out, urls) if out.images else out.text
     markdown = out.kind in ('markdown', 'forward')
-    ok, official, route, code = await _send(target, content, markdown)
-    if code in _LENGTH_CODES and out.halves:
+    sent = await _send(target, content, markdown, out.buttons)
+    if sent.code in _LENGTH_CODES and out.halves:
         for half in out.halves:
-            ok, official, route, code = await _send(target, render_text(replace(out, text=half), urls), markdown)
-            if not ok:
+            sent = await _send(target, render_text(replace(out, text=half), urls), markdown)
+            if not sent.ok:
                 break
-        route += '，超长后分条发送'
-    if ok and int_id is not None and official:
-        msgcache.set_official(int_id, target.appid, official)
-    entry.update(status='sent' if ok else 'failed', content=content, route=route)
-    if not ok:
-        framework.log.warning(f'[出站] {entry["target_label"]} {route}')
+        sent.route += '，超长后分条发送'
+    if sent.ok and int_id is not None and sent.official:
+        msgcache.set_official(int_id, target.appid, sent.official)
+    entry.update(status='sent' if sent.ok else 'failed', content=content, route=sent.route)
+    if sent.plain:
+        entry['buttons'] = []
+    if not sent.ok:
+        framework.log.warning(f'[出站] {entry["target_label"]} {sent.route}')
     return outbox.record(entry)
 
 
-async def send_notice(target: Target, text: str) -> dict:
+async def send_notice(target: Target, text: str, *, buttons: list | None = None) -> dict:
     """本插件自己的固定提示(逐字白名单,不审核)。"""
-    out = Outgoing('text', text, [], text, fixed=True, origin='plugin')
+    out = Outgoing('text', text, [], text, fixed=True, origin='plugin', buttons=buttons or [])
     async with _lock(target.key):
         return await deliver(target, out, audit.Verdict('pass', source='whitelist'))
 

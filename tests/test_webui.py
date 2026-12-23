@@ -62,6 +62,18 @@ async def test_overview_and_config(env, webui):
     assert not r['ok'] and 'onebot_port' in r['errors']
 
 
+async def test_overview_warns_when_no_qq_is_protected(env, webui):
+    from conftest import set_config
+    ui, web_pages = webui
+    async def warned():
+        return any('自助绑定' in w for w in (await _get(web_pages, ui, '/overview'))['warnings'])
+    assert await warned()
+    set_config(env, protected_qq='10001')
+    assert not await warned()
+    set_config(env, protected_qq='', self_bind=False)
+    assert not await warned()
+
+
 async def test_overview_warns_without_chinese_font(env, webui, monkeypatch):
     ui, web_pages = webui
     longimg = env.m('outbound.longimg')
@@ -78,6 +90,7 @@ async def test_bindings_routes(env, webui):
     assert data['unbound'][0]['openid'] == 'USEROPENID000009' and data['appids'][0]['appid'] == APPID
     r = await _post(web_pages, ui, '/bindings', {'action': 'bind_user', 'appid': APPID, 'openid': 'USEROPENID000009', 'qq': '10009'})
     assert r['ok'] and env.m('store').user_by_qq(APPID, '10009')['nickname'] == '新人'
+    assert (await _get(web_pages, ui, '/bindings'))['users'][0]['source'] == 'panel'
     r = await _post(web_pages, ui, '/bindings', {'action': 'bind_user', 'appid': 'nope', 'openid': 'x', 'qq': '10010'})
     assert not r['ok']
     r = await _post(web_pages, ui, '/bindings', {'action': 'bind_group', 'appid': APPID, 'group_openid': 'GROUPOPENID0005', 'group_no': '5555555'})

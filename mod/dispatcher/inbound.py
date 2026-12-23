@@ -3,7 +3,7 @@
   · 服务群与私聊里的每条消息都登记进被动消息池(§5.2),记录群成员与昵称
   · 只有「/ + PB 指令名」才转给 PB(开头的 / 改成 PB 端前缀,D18);其余消息不转发
   · 群里发 PB 指令或 @bot 但不满足准入条件时回固定提示(§0.1 第 5a 条);/ 后面不是 PB 指令名的不回
-  · 触发者必须已绑定 QQ 号;PB 只看到绑定的真实 QQ 号与群号(红线 5)
+  · 触发者必须已绑定 QQ 号,没有绑定时回提示与绑定按钮;PB 只看到绑定的真实 QQ 号与群号(红线 5)
 
 框架在 handler 链结束后会清空 event.raw,所以这里先把需要的字段一次取完。
 """
@@ -20,7 +20,7 @@ from ..onebot import actions, msgcache
 from ..onebot import server as onebot
 from ..outbound import pipeline as outbound
 from ..outbound import pool
-from . import admission, router
+from . import admission, binding, router
 
 MESSAGE_EVENTS = ('GROUP_AT_MESSAGE_CREATE', 'GROUP_MESSAGE_CREATE', 'C2C_MESSAGE_CREATE')
 _MENTION_TOKEN_RE = re.compile(r'<@!?([^>\s]+)>')
@@ -189,8 +189,8 @@ def _reply_target(snap: Snapshot) -> outbound.Target:
                            u.get('nickname') or snap.nickname or snap.user_openid[:8])
 
 
-async def reply_notice(snap: Snapshot, text: str) -> None:
-    await outbound.send_notice(_reply_target(snap), text)
+async def reply_notice(snap: Snapshot, text: str, buttons: list | None = None) -> None:
+    await outbound.send_notice(_reply_target(snap), text, buttons=buttons)
 
 
 def register(snap: Snapshot) -> None:
@@ -216,9 +216,14 @@ async def handle(event) -> None:
     await route(snap)
 
 
-async def route(snap: Snapshot) -> None:
+def command_text(snap: Snapshot) -> tuple[str, bool]:
+    """去掉开头的 @bot 后的正文,以及是否去掉过 @bot。"""
     other_ids = {_mention_id(m) for m in snap.mentions if not m.get('is_you')}
-    text, stripped = router.strip_leading_mentions(snap.raw_content, other_ids)
+    return router.strip_leading_mentions(snap.raw_content, other_ids)
+
+
+async def route(snap: Snapshot) -> None:
+    text, stripped = command_text(snap)
     if router.is_own_command(text):
         return
     cmd = router.match_command(text)
@@ -238,7 +243,7 @@ async def route(snap: Snapshot) -> None:
     if user is None:
         store.note_unbound(snap.appid, snap.user_openid, snap.nickname, snap.group_openid if snap.is_group else '',
                            snap.union_openid)
-        await reply_notice(snap, prompts.NEED_BIND)
+        await reply_notice(snap, *binding.need_bind())
         return
     if not onebot.connected(snap.appid):
         await reply_notice(snap, prompts.PB_OFFLINE)

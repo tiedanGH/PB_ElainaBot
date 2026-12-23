@@ -122,6 +122,61 @@ async def test_send_failure_other_code_is_recorded(env, ob, target):
     assert env.m('store').active_stats()[0]['fail'] == 1
 
 
+BUTTONS = [[{'text': '按钮', 'data': '/x ', 'type': 2}]]
+
+
+@pytest.mark.parametrize('code', [304037, {'code': 11255, 'err_code': 40034029}, 40034105])
+async def test_refused_button_is_dropped_but_message_is_sent(env, ob, target, code):
+    set_config(env, dry_run=False)
+    env.sender.fail_codes = [code]
+    entry = await ob.send_notice(target, '提示', buttons=BUTTONS)
+    first, second = env.sender.sent
+    assert first['buttons'] == BUTTONS and first['msg_type'] == 2, '按钮只能挂在 Markdown 消息下面'
+    assert 'buttons' not in second and second['msg_type'] == 0 and second['content'] == '提示'
+    assert entry['status'] == 'sent' and '未附带按钮' in entry['route'] and entry['buttons'] == []
+
+
+async def test_missing_button_permission_is_remembered(env, ob, target, monkeypatch):
+    set_config(env, dry_run=False)
+    env.sender.fail_codes = [304037]
+    await ob.send_notice(target, '提示', buttons=BUTTONS)
+    env.sender.sent.clear()
+    entry = await ob.send_notice(target, '提示', buttons=BUTTONS)
+    assert len(env.sender.sent) == 1 and 'buttons' not in env.sender.sent[0] and '没有按钮权限' in entry['route']
+    monkeypatch.setattr(ob, '_BUTTON_RETRY_AFTER', -1)
+    env.m('state').persistent().no_buttons.clear()
+    env.sender.fail_codes = [304037]
+    await ob.send_notice(target, '提示', buttons=BUTTONS)
+    await ob.send_notice(target, '提示', buttons=BUTTONS)
+    assert 'buttons' in env.sender.sent[-1], '过了一段时间再试'
+
+
+@pytest.mark.parametrize('code', [40034006, 40034100, 40054005, 40054007, 50055001, -1, {'message': 'timeout'}])
+async def test_failures_unrelated_to_button_are_not_resent(env, ob, target, code):
+    set_config(env, dry_run=False)
+    env.sender.fail_codes = [code]
+    entry = await ob.send_notice(target, '提示', buttons=BUTTONS)
+    assert entry['status'] == 'failed' and len(env.sender.sent) == 1
+
+
+async def test_dead_ref_drops_button_for_later_attempts(env, ob, target):
+    set_config(env, dry_run=False)
+    pool = env.m('outbound.pool')
+    for i in range(3):
+        pool.register(target.key, f'M{i}', APPID, now=time.time() + i)
+    env.sender.fail_codes = [40034024]
+    entry = await ob.send_notice(target, '提示', buttons=BUTTONS)
+    assert entry['status'] == 'sent' and [(c['msg_id'], 'buttons' in c) for c in env.sender.sent] == [('M0', True), ('M1', False)]
+
+
+async def test_err_code_takes_precedence(env, ob, target):
+    set_config(env, dry_run=False)
+    env.m('outbound.pool').register(target.key, 'DEAD', APPID)
+    env.sender.fail_codes = [{'code': 11255, 'err_code': 40034024}]
+    entry = await ob.send_notice(target, '提示')
+    assert entry['status'] == 'sent' and entry['route'] == '主动', '凭证失效按 err_code 判断'
+
+
 async def test_block_archives_and_sends_category_notice(env, ob, target):
     set_config(env, dry_run=False)
     env.llm.responder = reject_reply('ads')

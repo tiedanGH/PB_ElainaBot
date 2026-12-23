@@ -5,6 +5,7 @@
   const LAYOUT = [
     ['dry_run', 'pb_prefix'],
     ['group_whitelist'],
+    ['self_bind', 'protected_qq'],
     ['onebot_port', 'onebot_token'],
     ['audit_provider_id', 'audit_model'],
     ['audit_timeout', 'audit_concurrency'],
@@ -25,6 +26,8 @@
         const text = (value || []).map(g => labels[g] ? `${g}  # ${labels[g]}` : g).join('\n');
         return `<textarea id="${id}" spellcheck="false" placeholder="每行一个 group_openid，# 之后可写备注">${esc(text)}</textarea>`;
       }
+      case 'qqs':
+        return `<textarea id="${id}" spellcheck="false" placeholder="每行一个 QQ 号">${esc((value || []).join('\n'))}</textarea>`;
       case 'paths':
         return `<textarea id="${id}" spellcheck="false" placeholder="每行一个绝对路径">${esc((value || []).join('\n'))}</textarea>`;
       case 'secret':

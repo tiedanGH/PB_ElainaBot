@@ -1,7 +1,7 @@
 """本地 SQLite(data/pb_bridge.db):用户绑定、群号绑定、最近触发的未绑定用户、群成员记录、拦截留档与统计。
 
 绑定是权限:PB 按 QQ 号认管理员、按 QQ 号存数据,所以同一 appid 下 QQ 号与用户、群号与 group_openid
-都一一对应(唯一索引兜底),冲突时拒绝,只有面板的强制改绑会先解除旧绑定。
+都一一对应(唯一索引兜底),冲突时拒绝,只有面板的强制改绑会先解除旧绑定。source 记录绑定来自面板(panel)还是用户自助(self)。
 
 同一个人在群里的 member_openid 与私聊的 user_openid 是两个不同的 ID(union_openid 才跨场景一致):
 绑定记录保存面板里填的 openid,另外分别记住群聊与私聊的 openid,收到消息时按任一 openid 或 union_openid 认人,
@@ -20,14 +20,14 @@ import time
 
 from . import paths
 
-QQ_RE = re.compile(r'^[1-9]\d{4,11}$')
+QQ_RE = re.compile(r'^[1-9][0-9]{4,11}\Z')     # 只认半角数字:全角数字会让同一个号存成两条绑定
 
 _SCHEMA = '''
 CREATE TABLE IF NOT EXISTS user_bindings (
     appid TEXT NOT NULL, openid TEXT NOT NULL, qq TEXT NOT NULL,
     union_openid TEXT NOT NULL DEFAULT '', member_openid TEXT NOT NULL DEFAULT '',
     c2c_openid TEXT NOT NULL DEFAULT '', nickname TEXT NOT NULL DEFAULT '',
-    created REAL NOT NULL, updated REAL NOT NULL,
+    created REAL NOT NULL, updated REAL NOT NULL, source TEXT NOT NULL DEFAULT 'panel',
     PRIMARY KEY (appid, openid));
 CREATE UNIQUE INDEX IF NOT EXISTS user_bindings_qq ON user_bindings(appid, qq);
 CREATE TABLE IF NOT EXISTS group_bindings (
@@ -78,6 +78,8 @@ def _db() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute('PRAGMA journal_mode=WAL')
     conn.executescript(_SCHEMA)
+    if 'source' not in {r['name'] for r in conn.execute('PRAGMA table_info(user_bindings)')}:
+        conn.execute("ALTER TABLE user_bindings ADD COLUMN source TEXT NOT NULL DEFAULT 'panel'")
     _conn, _conn_path = conn, path
     return conn
 
@@ -168,7 +170,7 @@ def users(appid: str | None = None, query: str = '', limit: int = 500) -> list[d
 
 
 def bind_user(appid: str, openid: str, qq, *, union_openid: str = '', nickname: str = '',
-              force: bool = False) -> tuple[bool, str]:
+              force: bool = False, source: str = 'panel') -> tuple[bool, str]:
     """绑定用户;冲突时返回 (False, 原因)。force=True 先解除这个 QQ 号与这个 openid 的旧绑定。"""
     appid, openid, qq = str(appid), str(openid or '').strip(), str(qq or '').strip()
     if not appid or not openid:
@@ -192,11 +194,11 @@ def bind_user(appid: str, openid: str, qq, *, union_openid: str = '', nickname: 
                         or (in_group or {}).get('union_openid', ''))
         member = (old or {}).get('member_openid', '') or (openid if in_group or (seen and seen['group_openid']) else '')
         c2c = (old or {}).get('c2c_openid', '') or (openid if seen and not seen['group_openid'] and not in_group else '')
-        _exec('INSERT INTO user_bindings (appid, openid, qq, union_openid, member_openid, c2c_openid, nickname, created, updated) '
-              'VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(appid, openid) DO UPDATE SET qq=excluded.qq, '
+        _exec('INSERT INTO user_bindings (appid, openid, qq, union_openid, member_openid, c2c_openid, nickname, created, '
+              'updated, source) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(appid, openid) DO UPDATE SET qq=excluded.qq, '
               'union_openid=excluded.union_openid, member_openid=excluded.member_openid, c2c_openid=excluded.c2c_openid, '
-              'nickname=excluded.nickname, updated=excluded.updated',
-              (appid, openid, qq, union_openid, member, c2c, nickname, (old or {}).get('created', now), now))
+              'nickname=excluded.nickname, updated=excluded.updated, source=excluded.source',
+              (appid, openid, qq, union_openid, member, c2c, nickname, (old or {}).get('created', now), now, source))
         _exec('DELETE FROM unbound_seen WHERE appid=? AND openid=?', (appid, openid))
     return True, ''
 
