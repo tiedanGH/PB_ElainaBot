@@ -1,7 +1,8 @@
 """整数消息 ID 与近期消息缓存(I1、Q9)。
 
 Overflow 要求 message_id 是 32 位整数(mirai 的 MsgId.messageId 为 Int),官方的消息 ID 是字符串;收发两个方向都分配
-31 位正整数并双向缓存。缓存同时保存消息内容,供 get_msg 返回(引用回复、被引用消息里的图片都靠它)。
+31 位正整数并双向缓存。缓存同时保存消息内容,供 get_msg 返回(引用回复、被引用消息里的图片都靠它);收到的消息还记下
+所在会话与平台给的引用标识,PB 引用它时据此转成官方的引用。
 放在 state.persistent() 上,热重载后 PB 引用旧消息仍能取到。
 """
 
@@ -35,8 +36,9 @@ def _cache() -> _Cache:
     return state.slot('msgcache', _Cache)
 
 
-def put(record: dict, *, official_id: str = '', appid: str = '') -> int:
-    """登记一条消息并返回分配的整数 ID。record 是 get_msg 要返回的字段(不含 message_id)。"""
+def put(record: dict, *, official_id: str = '', appid: str = '', chat: str = '', ref: str = '') -> int:
+    """登记一条消息并返回分配的整数 ID。record 是 get_msg 要返回的字段(不含 message_id);
+    chat 是会话(与发送目标的 key 相同),ref 是官方引用这条消息时要用的标识(REFIDX,与消息 ID 不同)。"""
     c = _cache()
     mid = c.new_id()
     rec = dict(record)
@@ -45,6 +47,7 @@ def put(record: dict, *, official_id: str = '', appid: str = '') -> int:
     rec['real_id'] = mid
     rec['_appid'] = str(appid or '')
     rec['_official'] = official_id or ''
+    rec['_chat'], rec['_ref'] = chat, ref
     c.items[mid] = rec
     if official_id:
         c.official[(str(appid or ''), official_id)] = mid

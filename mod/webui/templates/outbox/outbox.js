@@ -8,7 +8,7 @@
     const imgs = (e.thumbs || []).filter(Boolean).map(u => `<img src="${esc(u)}" alt="">`).join('');
     const meta = [KIND[e.kind] || '文本',
                   e.audit ? '审核：' + e.audit : '', e.route ? '凭证：' + e.route : '',
-                  (e.buttons || []).length ? '按钮：' + e.buttons.join('、') : '', e.note || ''].filter(Boolean).join(' · ');
+                  e.quote ? '引用触发消息' : '', (e.buttons || []).length ? '按钮：' + e.buttons.join('、') : '', e.note || ''].filter(Boolean).join(' · ');
     return `<tr><td class="nowrap muted">${esc(fmtTime(e.time))}</td><td>${badge(st[0], st[1])}</td>`
          + `<td class="mono">${esc(e.target_label || e.target || '')}</td>`
          + `<td><div class="hint">${esc(meta)}</div><div class="msg-text">${esc(e.content || '')}</div>`

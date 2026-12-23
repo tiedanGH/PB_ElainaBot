@@ -42,10 +42,15 @@ class Snapshot:
     msg_elements: list = field(default_factory=list)
     is_at_self: bool = False
     ts: float = 0.0
+    ref: str = ''               # 引用这条消息时要用的标识(REFIDX)
 
     @property
     def is_group(self) -> bool:
         return self.event_type.startswith('GROUP_')
+
+    @property
+    def chat(self) -> str:
+        return pool.group_key(self.group_openid) if self.is_group else pool.user_key(self.user_openid)
 
 
 def snapshot(event) -> Snapshot:
@@ -64,7 +69,8 @@ def snapshot(event) -> Snapshot:
         mentions=[dict(m) for m in (getattr(event, 'mentions', None) or []) if isinstance(m, dict)],
         attachments=[dict(a) for a in (getattr(event, 'attachments', None) or []) if isinstance(a, dict)],
         msg_elements=[dict(e) for e in (getattr(event, 'msg_elements', None) or []) if isinstance(e, dict)],
-        is_at_self=bool(getattr(event, 'is_at_self', False)), ts=time.time())
+        is_at_self=bool(getattr(event, 'is_at_self', False)), ts=time.time(),
+        ref=str(getattr(event, 'message_reference_id', '') or ''))
 
 
 def _mention_id(m: dict) -> str:
@@ -173,7 +179,7 @@ def build_event(snap: Snapshot, user: dict, group: dict | None, text: str) -> di
               'time': int(snap.ts)}
     if snap.is_group:
         record['group_id'] = int(group_no)
-    mid = msgcache.put(record, official_id=snap.msg_id, appid=snap.appid)
+    mid = msgcache.put(record, official_id=snap.msg_id, appid=snap.appid, chat=snap.chat, ref=snap.ref)
     event = dict(record)
     event.update({'post_type': 'message', 'self_id': self_id, 'message_id': mid})
     return event
@@ -190,13 +196,14 @@ def _reply_target(snap: Snapshot) -> outbound.Target:
 
 
 async def reply_notice(snap: Snapshot, text: str, buttons: list | None = None) -> None:
-    await outbound.send_notice(_reply_target(snap), text, buttons=buttons)
+    """回一条固定提示,引用触发它的那条消息。"""
+    quote = outbound.Quote(snap.ref, snap.msg_id) if snap.ref else None
+    await outbound.send_notice(_reply_target(snap), text, buttons=buttons, quote=quote)
 
 
 def register(snap: Snapshot) -> None:
     """每条消息都登记被动凭证,并记录群成员与昵称。"""
-    key = pool.group_key(snap.group_openid) if snap.is_group else pool.user_key(snap.user_openid)
-    pool.register(key, snap.msg_id, snap.appid)
+    pool.register(snap.chat, snap.msg_id, snap.appid)
     if snap.is_group:
         store.note_member(snap.appid, snap.group_openid, snap.user_openid, snap.nickname, snap.role, snap.union_openid)
     store.user_for_event(snap.appid, snap.user_openid, snap.union_openid, 'group' if snap.is_group else 'private')

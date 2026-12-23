@@ -8,6 +8,8 @@
 
 合并转发(含 PB 的长文本输出)排成长图发送:先排版确定会显示哪些内容,审核这些文字与原图,通过后才绘制(process_forward)。
 
+PB 的引用回复(reply 段)转成官方的引用,引用的是触发指令的那条消息;换成的固定提示与拦截提示沿用同一个引用。
+
 同一目标的消息按收到的顺序逐条处理(PB 的多条消息、过程提示要保持先后),不同目标互不阻塞。
 """
 
@@ -32,7 +34,7 @@ _UPLOAD_TIMEOUT = 60.0
 _SEND_RETRIES = 3
 _LENGTH_CODES = frozenset({40054007, 40054018})     # 平台判消息内容超长
 _SERVER_ERRORS = 50_000_000     # 这个数以上是平台内部错误,消息可能已经发出
-# 与按钮无关的拒绝:去掉按钮重发也不会成功,还会加重限频,或把同一条消息发两次
+# 与引用、按钮无关的拒绝:去掉它们重发也不会成功,还会加重限频,或把同一条消息发两次
 _FINAL_CODES = _LENGTH_CODES | {
     40034006, 40034120, 40054017, 304025, 304061, 1100101, 1100103, 3300006,    # 内容没有通过平台检查
     40034100, 40034133, 40073001, 1100100, 1100308,                             # 发送过于频繁
@@ -40,6 +42,7 @@ _FINAL_CODES = _LENGTH_CODES | {
 }
 _NO_BUTTON_PERMISSION = 304037
 _BUTTON_RETRY_AFTER = 3600.0    # 平台说机器人没有按钮权限后,这么久之内不再带按钮
+_EXTRA_NAMES = {'message_reference_id': '引用', 'buttons': '按钮'}     # 随消息附带的内容,键是框架发送接口的参数名
 _MAX_THUMBS = 12
 
 
@@ -56,6 +59,12 @@ class Target:
         return pool.group_key(self.openid) if self.scope == 'group' else pool.user_key(self.openid)
 
 
+@dataclass(frozen=True)
+class Quote:
+    ref: str                    # 官方引用要用的标识(REFIDX)
+    msg_id: str = ''            # 被引用消息的官方消息 ID,发送时优先用它的被动凭证
+
+
 @dataclass
 class Outgoing:
     kind: str = 'text'          # text / markdown / forward(转发消息转成的长图,按 Markdown 发送)
@@ -67,6 +76,7 @@ class Outgoing:
     command: str = ''           # 触发这条输出的指令(留档用)
     halves: list = field(default_factory=list)      # 平台判超长时改为依次发送的几段文字(图片占位符与 text 相同)
     buttons: list = field(default_factory=list)     # 消息下方的按钮,只有本插件的提示会带
+    quote: Quote | None = None                      # 引用哪条消息
 
 
 @dataclass
@@ -75,7 +85,7 @@ class Sent:
     route: str                  # 用了哪种凭证,或失败原因(出站记录里显示)
     official: str = ''          # 官方消息 ID
     code: int | None = None     # 失败时的错误码
-    plain: bool = False         # 按钮没有附带成功
+    attached: tuple = ()        # 随消息一起发出的附加内容(_EXTRA_NAMES 的键)
 
 
 # ──────── 目标解析与准入 ────────────────────────────────────────────────
@@ -101,6 +111,17 @@ def resolve_user(appid: str, qq) -> tuple[Target | None, str]:
 
 
 # ──────── 格式转换 ──────────────────────────────────────────────────────
+
+def quote_of(target: Target, message) -> Quote | None:
+    """reply 段 → 要引用的官方消息。段里的 id 是本插件给收到的消息分配的整数 ID,从缓存里找回它的引用标识;
+    不是发往这个会话的消息、缓存里已经没有、平台没给引用标识时不引用。"""
+    for seg in segments(message):
+        if seg.get('type') == 'reply' and isinstance(seg.get('data'), dict):
+            rec = msgcache.get(seg['data'].get('id')) or {}
+            if rec.get('_ref') and rec['_appid'] == target.appid and rec['_chat'] == target.key:
+                return Quote(rec['_ref'], rec['_official'])
+    return None
+
 
 def _at_text(target: Target, qq: str) -> tuple[str, bool]:
     """at 段:群里转成官方 @(用绑定表找回该机器人下的 openid),找不到就退回昵称文字。"""
@@ -154,7 +175,7 @@ async def compose(target: Target, message) -> Outgoing | Notice | None:
             return _notice(prompts.MEDIA_UNSUPPORTED, f'{kind} 段')
         elif kind in ('forward', 'node'):
             return _notice(prompts.FORWARD_UNSUPPORTED, f'{kind} 段')
-        # reply(引用只作显示,凭证由消息池提供)、face、markdown、json 等其余类型不发送
+        # reply 段由 quote_of 处理;face、markdown、json 等其余类型不发送
     images = []
     for data in raw_images:
         try:
@@ -259,26 +280,30 @@ async def _upload(target: Target, images) -> list[str | None]:
     return urls
 
 
-async def _send(target: Target, content: str, markdown: bool, buttons: list | None = None) -> Sent:
+async def _send(target: Target, content: str, markdown: bool, buttons: list | None = None,
+                quote: Quote | None = None) -> Sent:
     """用被动凭证发送,凭证失效就换下一条;池里没有可用凭证时推主动消息。
 
-    按钮只能挂在 Markdown 消息下面,而且机器人不一定有发送按钮的权限:带着它失败过一次就去掉,不能因为它丢掉消息。
+    引用与按钮只是附加内容(按钮只能挂在 Markdown 消息下面,机器人还不一定有发送权限):带着它们失败过一次就去掉,
+    不能因为它们丢掉消息。
     """
     sender = framework.sender(target.appid)
     if sender is None:
         return Sent(False, '找不到机器人')
     send = sender.send_to_group if target.scope == 'group' else sender.send_to_user
-    extras, dropped = ({'buttons': buttons} if buttons else {}), ''
+    extras, dropped = ({'message_reference_id': quote.ref} if quote else {}), ''
     no_buttons = state.slot('no_buttons', dict)      # appid → 什么时候可以再试
-    if extras and time.time() < no_buttons.get(target.appid, 0):
-        extras, dropped = {}, '，未附带按钮（机器人没有按钮权限）'
+    if buttons and time.time() < no_buttons.get(target.appid, 0):
+        dropped = '，未附带按钮（机器人没有按钮权限）'
+    elif buttons:
+        extras['buttons'] = buttons
     for _ in range(_SEND_RETRIES + 1):
         kwargs = {'msg_type': 2 if markdown or 'buttons' in extras else 0, 'skip_suffix': True, **extras}
-        ref = pool.acquire(target.key)
+        ref = pool.acquire(target.key, prefer=quote.msg_id if quote and extras else '')
+        if ref is not None:
+            kwargs['msg_id'] = ref['msg_id']
         try:
-            if ref is not None:
-                ret = await send(target.openid, content, msg_id=ref['msg_id'], **kwargs)
-            else:
+            with framework.own_failures():
                 ret = await send(target.openid, content, **kwargs)
         except Exception as e:
             ret = (False, {'message': f'{type(e).__name__}: {e}', 'code': -1}, {})
@@ -287,11 +312,11 @@ async def _send(target: Target, content: str, markdown: bool, buttons: list | No
         if ok:
             if ref is None:
                 store.count_active(f'{target.scope}:{target.number or target.openid}', True)
-            return Sent(True, ('被动' if ref is not None else '主动') + dropped, _official_id(data), plain=bool(dropped))
+            return Sent(True, ('被动' if ref is not None else '主动') + dropped, _official_id(data), attached=tuple(extras))
         code = _code(data)
         retry_plain = bool(extras) and code is not None and 0 < code < _SERVER_ERRORS and code not in _FINAL_CODES
         if extras:
-            extras, dropped = {}, f'，未附带按钮（错误码 {code}）'
+            extras, dropped = {}, f'，未附带{"与".join(_EXTRA_NAMES[k] for k in extras)}（错误码 {code}）'
         if code == _NO_BUTTON_PERMISSION:
             no_buttons[target.appid] = time.time() + _BUTTON_RETRY_AFTER
         if ref is not None and code in pool.DEAD_CODES:
@@ -317,7 +342,8 @@ async def deliver(target: Target, out: Outgoing, verdict: audit.Verdict, *, int_
              'target_label': f'{"群" if target.scope == "group" else "私聊"} {target.label or target.number}',
              'kind': 'notice' if out.fixed else out.kind, 'origin': out.origin,
              'audit': {'whitelist': '免审', 'cache': '通过（缓存）', 'model': '通过', 'empty': '无需审核'}.get(verdict.source, '通过'),
-             'buttons': [b['text'] for row in out.buttons for b in row], 'thumbs': await _thumbs(out.images)}
+             'quote': out.quote is not None, 'buttons': [b['text'] for row in out.buttons for b in row],
+             'thumbs': await _thumbs(out.images)}
     if cfg['dry_run']:
         entry.update(status='dry_run', content=render_text(out),
                      route=f'池内剩余 {pool.remaining(target.key)} 次' if pool.remaining(target.key) else '池空（会推主动）')
@@ -326,7 +352,7 @@ async def deliver(target: Target, out: Outgoing, verdict: audit.Verdict, *, int_
     urls = await _upload(target, out.images) if out.images else []
     content = render_text(out, urls) if out.images else out.text
     markdown = out.kind in ('markdown', 'forward')
-    sent = await _send(target, content, markdown, out.buttons)
+    sent = await _send(target, content, markdown, out.buttons, out.quote)
     if sent.code in _LENGTH_CODES and out.halves:
         for half in out.halves:
             sent = await _send(target, render_text(replace(out, text=half), urls), markdown)
@@ -336,16 +362,17 @@ async def deliver(target: Target, out: Outgoing, verdict: audit.Verdict, *, int_
     if sent.ok and int_id is not None and sent.official:
         msgcache.set_official(int_id, target.appid, sent.official)
     entry.update(status='sent' if sent.ok else 'failed', content=content, route=sent.route)
-    if sent.plain:
+    entry['quote'] = 'message_reference_id' in sent.attached
+    if 'buttons' not in sent.attached:
         entry['buttons'] = []
     if not sent.ok:
         framework.log.warning(f'[出站] {entry["target_label"]} {sent.route}')
     return outbox.record(entry)
 
 
-async def send_notice(target: Target, text: str, *, buttons: list | None = None) -> dict:
+async def send_notice(target: Target, text: str, *, buttons: list | None = None, quote: Quote | None = None) -> dict:
     """本插件自己的固定提示(逐字白名单,不审核)。"""
-    out = Outgoing('text', text, [], text, fixed=True, origin='plugin', buttons=buttons or [])
+    out = Outgoing('text', text, [], text, fixed=True, origin='plugin', buttons=buttons or [], quote=quote)
     async with _lock(target.key):
         return await deliver(target, out, audit.Verdict('pass', source='whitelist'))
 
@@ -378,11 +405,11 @@ def _archive(target: Target, out: Outgoing, verdict: audit.Verdict, ctx: dict) -
     })
 
 
-async def _replaced(target: Target, text: str, reason: str, int_id: int | None) -> dict:
+async def _replaced(target: Target, text: str, reason: str, int_id: int | None, quote: Quote | None = None) -> dict:
     """整条消息换成固定提示;原因只进日志与出站记录。"""
     if reason:
         framework.log.warning(f'[出站] 发往 {target.scope}:{target.number or target.openid} 的消息换成提示「{text}」：{reason}')
-    out = Outgoing('text', str(text), [], str(text), fixed=True, origin='plugin')
+    out = Outgoing('text', str(text), [], str(text), fixed=True, origin='plugin', quote=quote)
     return await deliver(target, out, audit.Verdict('pass', source='whitelist'), int_id=int_id, note=reason)
 
 
@@ -395,7 +422,7 @@ async def _reject(target: Target, composed: Outgoing, verdict: audit.Verdict, ct
         notice = prompts.AUDIT_UNAVAILABLE
     framework.log.info(f'[审核] 拦截发往 {target.scope}:{target.number or target.openid} 的消息：{verdict.status} '
                        f'{verdict.category} {verdict.reason[:80]}')
-    out = Outgoing('text', notice, [], notice, fixed=True, origin='plugin')
+    out = Outgoing('text', notice, [], notice, fixed=True, origin='plugin', quote=composed.quote)
     entry = await deliver(target, out, audit.Verdict('pass', source='whitelist'))
     blocked = dict(entry)
     blocked.update(status='blocked', kind=composed.kind, content=render_text(composed), origin='pb',
@@ -409,13 +436,14 @@ async def _reject(target: Target, composed: Outgoing, verdict: audit.Verdict, ct
 async def process(target: Target, message, *, int_id: int | None = None, ctx: dict | None = None) -> dict | None:
     """PB 的一条消息:转换 → 审核 → 发送(或换成提示)。同一目标串行。"""
     ctx = ctx or {}
+    quote = quote_of(target, message)
     async with _lock(target.key):
         composed = await compose(target, message)
         if composed is None:
             return None
         if isinstance(composed, str):
-            return await _replaced(target, composed, getattr(composed, 'reason', ''), int_id)
-        composed.command = ctx.get('command', '')
+            return await _replaced(target, composed, getattr(composed, 'reason', ''), int_id, quote)
+        composed.command, composed.quote = ctx.get('command', ''), quote
         verdict = await review(composed)
         if verdict.status != 'pass':
             return await _reject(target, composed, verdict, ctx)

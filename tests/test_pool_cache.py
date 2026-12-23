@@ -12,6 +12,16 @@ def test_pool_picks_soonest_expiring_and_counts_uses(env):
     assert pool.remaining(key, now=1200) == 4
 
 
+def test_pool_prefers_the_quoted_message(env):
+    pool = env.m('outbound.pool')
+    key = pool.user_key('U1')
+    pool.register(key, 'M1', now=1000)
+    pool.register(key, 'M2', now=1100)
+    picks = [pool.acquire(key, prefer='M2', now=1200)['msg_id'] for _ in range(5)]
+    assert picks == ['M2'] * 4 + ['M1'], '次数用完后照常挑选'
+    assert pool.acquire(key, prefer='别的消息', now=1200)['msg_id'] == 'M1'
+
+
 def test_pool_dedupes_and_keeps_counts(env):
     pool = env.m('outbound.pool')
     key = pool.user_key('U1')
@@ -42,7 +52,9 @@ def test_msgcache_roundtrip_and_eviction(env):
     assert msgcache.get(a)['message_id'] == a and msgcache.by_official('A', 'OFF1') == a
     msgcache.set_official(b, 'A', 'OFF2')
     assert msgcache.by_official('A', 'OFF2') == b
-    assert '_official' not in msgcache.public(msgcache.get(b))
+    c = msgcache.put({'message': []}, appid='A', chat='g:G', ref='REFIDX_1')
+    assert (msgcache.get(c)['_chat'], msgcache.get(c)['_ref']) == ('g:G', 'REFIDX_1')
+    assert not any(k.startswith('_') for mid in (b, c) for k in msgcache.public(msgcache.get(mid)))
     for _ in range(msgcache.CAPACITY):
         msgcache.put({'message': []})
     assert msgcache.get(a) is None and msgcache.by_official('A', 'OFF1') is None

@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from conftest import APPID, OTHER_APPID, OWNER, PLUGIN_NAME, ROBOT_QQ, bind_user, c2c_event, group_event, serve_group
+from conftest import APPID, OTHER_APPID, OWNER, PLUGIN_NAME, ROBOT_QQ, bind_user, c2c_event, group_event, serve_group, set_config
 
 GID = 'GROUPOPENID0001'
 
@@ -122,6 +122,27 @@ async def test_quoted_message_becomes_reply_segment(env, pushed):
     rec = env.m('onebot.msgcache').get(seg['data']['id'])
     assert rec['user_id'] == 10001 and rec['time'] and rec['sender']['user_id'] == 10001
     assert rec['message'][-1] == {'type': 'image', 'data': {'file': 'https://img.qq.com/a.jpg', 'url': 'https://img.qq.com/a.jpg'}}
+
+
+async def test_reference_of_received_message_is_kept_but_hidden_from_pb(env, pushed):
+    serve_group(env)
+    bind_user(env)
+    inbound, msgcache = env.m('dispatcher.inbound'), env.m('onebot.msgcache')
+    await inbound.handle(group_event(env, content='/pb help', ref='REFIDX_g'))
+    await inbound.handle(c2c_event(env, content='/pb help', ref='REFIDX_u'))
+    records = [msgcache.get(e['message_id']) for e in pushed]
+    assert [(r['_ref'], r['_chat']) for r in records] == [('REFIDX_g', f'g:{GID}'), ('REFIDX_u', 'u:USEROPENID000001')]
+    assert 'REFIDX' not in str(pushed)
+
+
+@pytest.mark.parametrize('make', [group_event, c2c_event])
+async def test_notices_quote_the_message_that_triggered_them(env, pushed, make):
+    set_config(env, dry_run=False)
+    serve_group(env)
+    inbound = env.m('dispatcher.inbound')
+    await inbound.handle(make(env, content='/pb help', msg_id='M1'))
+    await inbound.handle(make(env, content='/pb help', msg_id='M2', ref='REFIDX_2'))
+    assert [(c['msg_id'], c.get('message_reference_id')) for c in env.sender.sent] == [('M1', None), ('M2', 'REFIDX_2')]
 
 
 async def test_private_messages(env, pushed):

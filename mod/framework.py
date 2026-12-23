@@ -1,7 +1,7 @@
 """主框架访问门面。
 
 本插件对 ``core.*`` 的运行期依赖集中在这里:取 Application / 机器人与 sender、插件机器人绑定、机器人配置
-(robot_qq、owner_ids)、中央模块(ai_llm、image_hosting)、日志与错误上报。其余模块只 import 本模块,
+(robot_qq、owner_ids)、中央模块(ai_llm、image_hosting)、发送失败的钩子、日志与错误上报。其余模块只 import 本模块,
 单测替换 core.application 即可脱离真实框架运行。
 
 中央模块与机器人对象都每次现取、不缓存:它们热重载后会换成新实例。
@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import sys
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from core.base.logger import PLUGIN, get_logger, report_error_raw
 
@@ -115,6 +117,29 @@ def module(name: str):
         return mm.get(name)
     except Exception:
         return None
+
+
+_own_failures: ContextVar[bool] = ContextVar('pb_own_failures', default=False)
+
+
+@contextmanager
+def own_failures():
+    """其间的发送失败由本插件自己处理(换凭证、去掉附加内容重发、记进出站记录),框架不再往同一会话发 api_error 模板。"""
+    token = _own_failures.set(True)
+    try:
+        yield
+    finally:
+        _own_failures.reset(token)
+
+
+async def _on_send_failed(data):
+    return None if _own_failures.get() else data        # None 表示已经处理,其他插件的发送原样放行
+
+
+def handle_send_failures() -> None:
+    """注册 send_failed 钩子,插件卸载时由框架注销。返回 None 会中断后面的回调,所以排到最后。"""
+    from core.module.hook import get_hook_manager
+    get_hook_manager().register('send_failed', _on_send_failed, owner=state.PLUGIN_NAME, priority=10000)
 
 
 def report(content: str, *, appid: str = '', context=None, tb: str = '') -> None:

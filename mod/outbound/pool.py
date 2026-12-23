@@ -4,6 +4,7 @@
 回复不带 msg_id,但被动回复不必对应到具体的触发消息 —— 池里任何一条有效凭证都能用。所以每个目标一个池
 (群 ``g:<group_openid>``、私聊 ``u:<openid>``),收到的每条消息都登记进去,发送时取最快过期、还有次数的那条。
 
+  · 引用某条消息的回复优先用这条消息自己的凭证,与官方文档里引用触发消息的用法一致
   · 同一 msg_id 不重复登记,重复登记不重置已用次数(重置会导致超额回复被平台拒绝)
   · 有效期按 60 分钟减 60 秒计:平台从消息发出时起算,我们从收到时起算
   · 每个池最多 32 条,超出时淘汰最早登记的
@@ -64,14 +65,15 @@ def register(key: str, msg_id: str, appid: str = '', *, now: float | None = None
     _pools()[key] = pool
 
 
-def acquire(key: str, *, now: float | None = None) -> dict | None:
-    """取最快过期、还有次数的凭证并用掉一次;没有返回 None。返回的是池里那条记录的副本。"""
+def acquire(key: str, *, prefer: str = '', now: float | None = None) -> dict | None:
+    """取最快过期、还有次数的凭证并用掉一次;没有返回 None。返回的是池里那条记录的副本。
+    prefer 是优先使用的 msg_id,它不在池里或次数用完时照常挑选。"""
     now = time.time() if now is None else now
     quota = quota_of(key)
     open_refs = [r for r in _live(key, now) if r['count'] < quota]
     if not open_refs:
         return None
-    ref = min(open_refs, key=lambda r: r['expires_at'])
+    ref = min(open_refs, key=lambda r: (r['msg_id'] != prefer, r['expires_at']))
     ref['count'] += 1
     return dict(ref)
 

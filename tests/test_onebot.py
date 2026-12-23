@@ -7,17 +7,9 @@ import socket
 import aiohttp
 import pytest
 
-from conftest import APPID, OTHER_APPID, ROBOT_QQ, bind_user, serve_group, set_config
+from conftest import APPID, OTHER_APPID, ROBOT_QQ, bind_user, free_port, group_event, pass_reply, serve_group, set_config
 
 GID = 'GROUPOPENID0001'
-
-
-def free_port() -> int:
-    s = socket.socket()
-    s.bind(('127.0.0.1', 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
 
 
 @pytest.fixture
@@ -137,6 +129,28 @@ async def test_send_actions_reply_immediately_and_process_in_background(env, ser
         notices = [e['content'] for e in entries if e['origin'] == 'plugin']
         assert notices == [env.m('prompts').AUDIT_UNAVAILABLE] * 4
         assert sorted(e['kind'] for e in entries if e['status'] == 'blocked') == ['forward', 'forward', 'text', 'text']
+        await ws.close()
+
+
+async def test_reply_from_pb_quotes_the_command_message(env, server):
+    """收到指令 → 推给 PB → PB 引用回复(Overflow 把整数消息 ID 写成字符串)→ 官方引用触发消息。"""
+    set_config(env, dry_run=False)
+    serve_group(env)
+    bind_user(env)
+    env.llm.responder = pass_reply
+    async with aiohttp.ClientSession() as s:
+        ws = await s.ws_connect(url(env))
+        await env.m('dispatcher.inbound').handle(group_event(env, content='/pb help', msg_id='TRIGGER', ref='REFIDX_abc'))
+        event = json.loads((await ws.receive(timeout=5)).data)
+        r = await call(ws, 'send_group_msg', {'group_id': event['group_id'], 'message': [
+            {'type': 'reply', 'data': {'id': str(event['message_id'])}}, {'type': 'text', 'data': {'text': '帮助'}}]})
+        assert r['status'] == 'ok'
+        for _ in range(50):
+            await asyncio.sleep(0.02)
+            if env.sender.sent:
+                break
+        sent = env.sender.sent[0]
+        assert (sent['content'], sent['msg_id'], sent['message_reference_id']) == ('帮助', 'TRIGGER', 'REFIDX_abc')
         await ws.close()
 
 

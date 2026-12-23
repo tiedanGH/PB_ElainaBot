@@ -1,4 +1,4 @@
-"""启停编排:载入配置与模板白名单 → 注册面板 → 启动 OneBot 端点 → 后台任务(配置轮询、检查更新)。
+"""启停编排:载入配置与模板白名单 → 注册面板与发送失败的钩子 → 启动 OneBot 端点 → 后台任务(配置轮询、检查更新)。
 
 热重载时框架先调 on_unload(``stop``)再载入新代码(``start``):面板页注销、端点先关后开、后台任务取消、
 数据库连接关闭,新旧代码不会同时生效。Overflow 断线后会自动重连(不重走启动序列)。
@@ -56,6 +56,7 @@ async def start() -> None:
     cfg = config.load()
     templates.load()
     webui.register()
+    framework.handle_send_failures()
     await onebot.start()
     loop = asyncio.get_running_loop()
     _tasks.append(loop.create_task(_config_loop()))

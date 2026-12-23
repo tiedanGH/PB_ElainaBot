@@ -8,7 +8,7 @@ import time
 import pytest
 from PIL import Image
 
-from conftest import APPID, bind_user, pass_reply, reject_reply, serve_group, set_config, tiny_png
+from conftest import APPID, OTHER_APPID, bind_user, pass_reply, reject_reply, serve_group, set_config, tiny_png
 
 GID = 'GROUPOPENID0001'
 
@@ -122,7 +122,99 @@ async def test_send_failure_other_code_is_recorded(env, ob, target):
     assert env.m('store').active_stats()[0]['fail'] == 1
 
 
+def _received(env, chat, *, appid=APPID, ref='REFIDX_1') -> int:
+    """登记一条收到的消息,返回 PB 引用它时 reply 段里的 ID。"""
+    return env.m('onebot.msgcache').put({'message': []}, official_id='TRIGGER', appid=appid, chat=chat, ref=ref)
+
+
+def _reply(mid, text='结果') -> list:
+    return [{'type': 'reply', 'data': {'id': str(mid)}}, {'type': 'text', 'data': {'text': text}}]
+
+
+async def test_pb_quote_becomes_official_quote(env, ob, target):
+    set_config(env, dry_run=False)
+    env.llm.responder = pass_reply
+    pool = env.m('outbound.pool')
+    pool.register(target.key, 'OLDER', APPID, now=time.time() - 60)
+    pool.register(target.key, 'TRIGGER', APPID)
+    mid = _received(env, target.key)
+    entry = await ob.process(target, _reply(mid))
+    image = await ob.process(target, _reply(mid, '图') + [{'type': 'image', 'data': {'file': _b64(tiny_png())}}])
+    plain = await ob.process(target, [{'type': 'text', 'data': {'text': '没有引用'}}])
+    assert [(c['msg_type'], c.get('message_reference_id'), c['msg_id']) for c in env.sender.sent] == [
+        (0, 'REFIDX_1', 'TRIGGER'), (2, 'REFIDX_1', 'TRIGGER'), (0, None, 'OLDER')], '引用时优先用被引用消息自己的凭证'
+    assert (entry['quote'], image['quote'], plain['quote']) == (True, True, False) and entry['content'] == '结果'
+
+
+async def test_private_quote(env, ob):
+    set_config(env, dry_run=False)
+    env.llm.responder = pass_reply
+    bind_user(env)
+    target, _reason = ob.resolve_user(APPID, 10001)
+    await ob.process(target, _reply(_received(env, 'u:USEROPENID000001')))
+    assert env.sender.sent[0]['scope'] == 'private' and env.sender.sent[0]['message_reference_id'] == 'REFIDX_1'
+
+
+@pytest.mark.parametrize('make', [
+    lambda env, key: 123456, lambda env, key: 'x', lambda env, key: None,       # 缓存里没有、不是数字
+    lambda env, key: _received(env, key, ref=''),                               # 平台没有给引用标识
+    lambda env, key: _received(env, 'g:OTHERGROUP'),                            # 别的会话
+    lambda env, key: _received(env, key, appid=OTHER_APPID),                    # 别的机器人
+])
+async def test_message_is_sent_without_unusable_quote(env, ob, target, make):
+    set_config(env, dry_run=False)
+    env.llm.responder = pass_reply
+    entry = await ob.process(target, _reply(make(env, target.key)))
+    assert entry['status'] == 'sent' and not entry['quote'] and 'message_reference_id' not in env.sender.sent[0]
+
+
+async def test_records_from_before_the_upgrade_are_not_quoted(env, ob, target):
+    mid = _received(env, target.key)
+    rec = env.m('state').persistent().msgcache.items[mid]
+    del rec['_ref'], rec['_chat']
+    assert ob.quote_of(target, _reply(mid)) is None
+
+
+async def test_notices_in_place_of_a_reply_keep_its_quote(env, ob, target):
+    set_config(env, dry_run=False)
+    mid = _received(env, target.key)
+    env.llm.responder = reject_reply('ads')
+    await ob.process(target, _reply(mid, '加群领福利'))
+    env.llm.responder = lambda *a: 'garbage'
+    await ob.process(target, _reply(mid, '审核不可用'))
+    await ob.process(target, _reply(mid) + [{'type': 'record', 'data': {'file': 'base64://AAAA'}}])
+    prompts = env.m('prompts')
+    assert [(c['content'], c['message_reference_id']) for c in env.sender.sent] == [
+        (text, 'REFIDX_1') for text in (prompts.block_notice('ads'), prompts.AUDIT_UNAVAILABLE, prompts.MEDIA_UNSUPPORTED)]
+
+
+async def test_dry_run_records_the_quote(env, ob, target):
+    env.llm.responder = pass_reply
+    entry = await ob.process(target, _reply(_received(env, target.key)))
+    assert entry['status'] == 'dry_run' and entry['quote'] is True
+
+
+async def test_refused_quote_is_dropped_but_message_is_sent(env, ob, target):
+    set_config(env, dry_run=False)
+    env.llm.responder = pass_reply
+    env.sender.fail_codes = [40034138]
+    entry = await ob.process(target, _reply(_received(env, target.key)))
+    assert ['message_reference_id' in c for c in env.sender.sent] == [True, False]
+    assert entry['status'] == 'sent' and not entry['quote'] and '未附带引用（错误码 40034138）' in entry['route']
+
+
 BUTTONS = [[{'text': '按钮', 'data': '/x ', 'type': 2}]]
+
+
+async def test_quote_and_button_together(env, ob, target):
+    set_config(env, dry_run=False)
+    quote = ob.Quote('REFIDX_1', 'TRIGGER')
+    env.sender.fail_codes = [None, 304037]
+    entries = [await ob.send_notice(target, '提示', buttons=BUTTONS, quote=quote) for _ in range(3)]
+    assert [('message_reference_id' in c, 'buttons' in c) for c in env.sender.sent] == [
+        (True, True), (True, True), (False, False), (True, False)], '没有按钮权限之后仍然引用'
+    assert [(e['quote'], e['buttons']) for e in entries] == [(True, ['按钮']), (False, []), (True, [])]
+    assert '未附带引用与按钮（错误码 304037）' in entries[1]['route']
 
 
 @pytest.mark.parametrize('code', [304037, {'code': 11255, 'err_code': 40034029}, 40034105])
@@ -175,6 +267,17 @@ async def test_err_code_takes_precedence(env, ob, target):
     env.sender.fail_codes = [{'code': 11255, 'err_code': 40034024}]
     entry = await ob.send_notice(target, '提示')
     assert entry['status'] == 'sent' and entry['route'] == '主动', '凭证失效按 err_code 判断'
+
+
+async def test_framework_error_template_is_kept_out_of_own_sends(env, ob, target):
+    set_config(env, dry_run=False)
+    env.m('framework').handle_send_failures()
+    env.sender.fail_codes = [304037, 40034100]
+    entry = await ob.send_notice(target, '提示', buttons=BUTTONS)
+    assert entry['status'] == 'failed' and len(env.sender.sent) == 2 and env.sender.error_templates == 0
+    env.sender.fail_codes = [40034100]
+    await env.sender.send_to_group(GID, '其他插件的消息')
+    assert env.sender.error_templates == 1, '不影响其他插件的发送'
 
 
 async def test_block_archives_and_sends_category_notice(env, ob, target):

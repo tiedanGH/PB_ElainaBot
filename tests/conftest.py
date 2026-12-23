@@ -1,6 +1,6 @@
 """pytest 工装:用 ElainaBot 框架的真实 core 包载入插件,数据全部落在临时沙箱。
 
-  · 真实组件:Event 解析(core.message.event)、@handler / @interceptor 装饰器、web_pages 注册表
+  · 真实组件:Event 解析(core.message.event)、@handler / @interceptor 装饰器、web_pages 注册表、Hook 管理器
   · 假组件:core.application(FakeApp:机器人、插件绑定、中央模块)、机器人的 sender、中央 LLM、图床
   · 长图用 Pillow 自带的西文字体排版,不依赖系统装了什么字体(中文画成方框,不影响折行与分页)
   · 插件按框架 _import_plugin 的方式载入成 ``plugins.<目录名>`` 包;paths.DATA_DIR 指向沙箱,
@@ -18,6 +18,7 @@ import importlib.machinery
 import importlib.util
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import time
@@ -64,6 +65,7 @@ class FakeSender:
         self.records: dict[str, dict] = {}  # get_group_record 的返回值
         self.bot_states: dict[str, dict] = {}
         self.state_queries: list[str] = []
+        self.error_templates = 0            # 发送失败又没有钩子接手时,框架往同一会话发的 api_error 模板
         self._n = 0
 
     async def _send(self, scope, target, content, kw):
@@ -71,7 +73,11 @@ class FakeSender:
         call = {'scope': scope, 'target': target, 'content': content, **kw}
         self.sent.append(call)
         if code is not None:
-            return False, code if isinstance(code, dict) else {'code': code, 'message': 'fake error'}, {}
+            from core.module.hook import get_hook_manager
+            data = code if isinstance(code, dict) else {'code': code, 'message': 'fake error'}
+            if await get_hook_manager().pipeline('send_failed', {'appid': APPID, 'event': None, 'data': data}) is not None:
+                self.error_templates += 1
+            return False, data, {}
         self._n += 1
         return True, {'id': f'OFFICIAL{self._n}'}, {}
 
@@ -163,6 +169,8 @@ class FakeApp:
         self._bots = {}
         self.plugin_manager = FakePluginManager()
         self.module_manager = FakeModuleManager()
+        from core.module.hook import HookManager
+        self.hook_manager = HookManager()
 
     def get_bot(self, appid):
         return self._bots.get(str(appid))
@@ -273,6 +281,7 @@ def clean(env):
     env.m('audit.templates').load()
     env.m('outbound.longimg')._fonts = latin_fonts(env)
     env.app.plugin_manager.bindings = {PLUGIN_NAME: [APPID]}
+    env.app.hook_manager.clear()
     env.sender.reset()
     env.other_bot.sender.reset()
     env.llm.reset()
@@ -286,6 +295,14 @@ def latin_fonts(env):
     from PIL import ImageFont
     longimg = env.m('outbound.longimg')
     return longimg.Fonts(longimg.Face(ImageFont.load_default), name='测试字体')
+
+
+def free_port() -> int:
+    s = socket.socket()
+    s.bind(('127.0.0.1', 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
 
 
 def set_config(env, **values):
@@ -303,9 +320,14 @@ def make_event(env, payload: dict, appid: str = APPID):
 _seq = [0]
 
 
+def _scene(ref: str) -> dict:
+    """平台在消息里给出的引用标识。"""
+    return {'message_scene': {'source': 'default', 'ext': [f'msg_idx={ref}']}} if ref else {}
+
+
 def group_event(env, *, gid='GROUPOPENID0001', author='USEROPENID000001', content='', et='GROUP_MESSAGE_CREATE',
                 username='玩家甲', mentions=None, attachments=None, msg_elements=None, msg_id=None, appid=APPID,
-                role='member', union=''):
+                role='member', union='', ref=''):
     _seq[0] += 1
     d = {
         'author': {'id': author, 'member_openid': author, 'bot': False, 'username': username,
@@ -319,16 +341,18 @@ def group_event(env, *, gid='GROUPOPENID0001', author='USEROPENID000001', conten
         d['attachments'] = attachments
     if msg_elements:
         d['msg_elements'] = msg_elements
+    d.update(_scene(ref))
     return make_event(env, {'op': 0, 's': 1, 't': et, 'id': f'{et}:{_seq[0]}', 'd': d}, appid)
 
 
-def c2c_event(env, *, author='USEROPENID000001', content='', msg_id=None, appid=APPID, username='玩家甲'):
+def c2c_event(env, *, author='USEROPENID000001', content='', msg_id=None, appid=APPID, username='玩家甲', ref=''):
     _seq[0] += 1
     d = {
         'author': {'id': author, 'user_openid': author, 'union_openid': ''},
         'content': content, 'id': msg_id or f'ROBOT1.0_c2c{_seq[0]}_{int(time.time() * 1000)}', 'message_type': 0,
         'timestamp': datetime.now().astimezone().isoformat(timespec='seconds'),
     }
+    d.update(_scene(ref))
     return make_event(env, {'op': 0, 's': 1, 't': 'C2C_MESSAGE_CREATE', 'id': f'C2C:{_seq[0]}', 'd': d}, appid)
 
 
